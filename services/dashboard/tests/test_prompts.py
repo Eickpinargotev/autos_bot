@@ -144,8 +144,12 @@ def test_la_pagina_muestra_una_tarjeta_y_modales_por_agente(sesion_cliente):
 
     for meta in instrucciones.metadatos_del_proyecto(1).values():
         assert meta["nombre"] in html
-        assert meta["codigo"] in html
-    assert "Alquiler" in html
+        assert meta.get("destino", meta["codigo"]) in html
+    assert html.index('aria-label="Archivos de prompts"') < html.index('class="capacidades-agentes"')
+    assert html.index('class="capacidades-agentes"') < html.index('class="mapa-agentes-arbol')
+    assert html.index('data-abre="editar-supervisor"') < html.index('class="ramas-agentes"')
+    assert 'aria-label="Editar Alquiler"' in html
+    assert 'action="/agente/subagentes/alquiler" class="estado-subagente"' in html
     assert 'data-carga="/agente/prompts/supervisor/historial"' in html
     assert "Recordatorios automáticos activos" in html
     assert 'name="maximo_recordatorios"' in html

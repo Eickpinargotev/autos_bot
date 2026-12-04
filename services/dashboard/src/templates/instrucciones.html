@@ -2,20 +2,30 @@
 {% block titulo %}Agentes{% endblock %}
 
 {% block contenido %}
-<section class="cabecera-prompts">
+<header class="cabecera-prompts">
   <div class="titulo-con-acciones titulo-prompts">
     <h1>Agentes</h1>
-    <div class="acciones-cabecera">
+    <div class="acciones-cabecera acciones-prompts" role="group" aria-label="Archivos de prompts">
       <a class="boton mini" href="/agente/prompts.json" download>Descargar prompts</a>
       <button type="button" class="mini" data-abre="importar-prompts">Cargar prompts</button>
     </div>
   </div>
+</header>
+
+<section class="capacidades-agentes" aria-labelledby="titulo-capacidades">
+  <h2 id="titulo-capacidades">Funciones del proyecto</h2>
   <div class="acciones-cabecera">
     <button type="button" class="mini capacidad-agente" data-abre="editar-recordatorio">
-      Recordatorios · {{ "Activos" if config_recordatorios.habilitado else "Inactivos" }}
+      Recordatorios
+      <span class="capacidad-estado" data-activa="{{ 'true' if config_recordatorios.habilitado else 'false' }}">
+        {{ "Activos" if config_recordatorios.habilitado else "Inactivos" }}
+      </span>
     </button>
     <button type="button" class="mini capacidad-agente" data-abre="editar-rag">
-      Respuestas RAG · {{ "Activas" if rag_habilitado else "Inactivas" }}
+      Respuestas RAG
+      <span class="capacidad-estado" data-activa="{{ 'true' if rag_habilitado else 'false' }}">
+        {{ "Activas" if rag_habilitado else "Inactivas" }}
+      </span>
     </button>
   </div>
 </section>
@@ -38,60 +48,33 @@
 </dialog>
 
 {% macro tarjeta(tipo) %}
-    {% set datos = prompts[tipo] %}
-    {% set activa = datos.activa %}
-    <article class="tarjeta-agente">
-      <header class="tarjeta-agente-cabecera">
-        <div>
-          <h2>{{ datos.meta.nombre }}</h2>
-          <p>{{ datos.meta.get("destino", datos.meta.codigo) }}</p>
-        </div>
-        {% if not datos.meta.get('activo', true) %}
-          <span class="estado-agente inactivo">Inactivo</span>
-        {% else %}
-          <span class="estado-agente">Activo</span>
-        {% endif %}
-      </header>
-      <div class="tarjeta-agente-cuerpo">
-        <p class="descripcion-agente">{{ datos.meta.descripcion }}</p>
-        <div class="meta-agente">
-          <span>v{{ activa.version }}</span>
-          <span>Actualizado: {{ activa.creado_en | fecha if activa.creado_en else 'versión inicial' }}</span>
-        </div>
-        <div class="acciones-agente">
-          <button type="button" class="mini boton-con-icono" data-abre="historial-{{ tipo }}"
-                  data-carga="/agente/prompts/{{ tipo }}/historial" data-carga-en="historial-{{ tipo }}-contenido">
-            <span aria-hidden="true">◷</span> Historial
-          </button>
-          <button type="button" class="mini boton-con-icono" data-abre="editar-{{ tipo }}">
-            <span aria-hidden="true">✎</span> Editar
-          </button>
-          {% if tipo != 'supervisor' %}
-          <form method="post" action="/agente/subagentes/{{ tipo }}">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <input type="hidden" name="accion" value="{{ 'desactivar' if datos.meta.activo else 'activar' }}">
-            <button class="mini" type="submit">{{ "Desactivar" if datos.meta.activo else "Activar" }}</button>
-          </form>
-          {% endif %}
-        </div>
-      </div>
-    </article>
+  {% set meta = prompts[tipo].meta %}
+  <div class="tarjeta-agente">
+    <button type="button" class="nodo-agente"
+            data-abre="editar-{{ tipo }}"
+            aria-label="Editar {{ meta.nombre }}{{ ', inactivo' if not meta.get('activo', true) else '' }}">
+      {{ meta.nombre }}
+    </button>
+  </div>
 {% endmacro %}
 
-<section class="panel panel-prompts">
-  <div class="agentes-orquestador">{{ tarjeta("supervisor") }}</div>
-  <div class="agentes-subnivel">
-    <div class="titulo-con-acciones">
-      <h2>Subagentes</h2>
-      <button type="button" class="mini" data-abre="crear-subagente">Agregar subagente</button>
+<section class="panel panel-prompts" aria-label="Mapa de agentes">
+  <div class="mapa-agentes-acciones">
+    <button type="button" class="mini" data-abre="crear-subagente">Agregar subagente</button>
+  </div>
+  <div class="mapa-agentes-desplazamiento" tabindex="0" role="region" aria-label="Jerarquía de agentes">
+    <div class="mapa-agentes-arbol{{ ' arbol-horizontal' if agentes | length <= 6 else '' }}">
+      <div class="nodo-raiz{{ ' tiene-hijos' if agentes else '' }}">{{ tarjeta("supervisor") }}</div>
+      {% if agentes %}
+      <ul class="ramas-agentes" aria-label="Subagentes">
+        {% for agente in agentes %}
+        <li class="rama-agente">{{ tarjeta(agente.tipo) }}</li>
+        {% endfor %}
+      </ul>
+      {% else %}
+      <p class="sub mapa-agentes-vacio">El orquestador atiende todas las conversaciones.</p>
+      {% endif %}
     </div>
-    {% if agentes %}
-    <div class="rejilla-agentes">
-      {% for agente in agentes %}{{ tarjeta(agente.tipo) }}{% endfor %}
-    </div>
-    {% else %}
-    <p class="sub">El orquestador atiende todas las conversaciones.</p>
-    {% endif %}
   </div>
 </section>
 
@@ -117,7 +100,7 @@
     <div class="cabecera">
       <div>
         <h2>{{ datos.meta.nombre }}</h2>
-        <p class="sub codigo-dialogo">{{ datos.meta.codigo }} · versión {{ activa.version }}</p>
+        <p class="sub codigo-dialogo">{{ datos.meta.get("destino", datos.meta.codigo) }} · versión {{ activa.version }}</p>
       </div>
       <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
     </div>
@@ -148,6 +131,12 @@
         <input type="hidden" name="accion" value="renombrar">
         <label>Nombre <input name="nombre" value="{{ datos.meta.nombre }}" required maxlength="120"></label>
         <button type="submit" class="mini">Guardar nombre</button>
+      </form>
+      <form method="post" action="/agente/subagentes/{{ tipo }}" class="estado-subagente">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="accion" value="{{ 'desactivar' if datos.meta.activo else 'activar' }}">
+        <span class="sub">{{ "Subagente activo" if datos.meta.activo else "Subagente inactivo" }}</span>
+        <button class="mini" type="submit">{{ "Desactivar" if datos.meta.activo else "Activar" }}</button>
       </form>
       {% endif %}
 
@@ -189,12 +178,10 @@
       </form>
       {% endif %}
 
-      {% if tipo in ('rag', 'recordatorio') %}
       <button type="button" class="mini" data-abre="historial-{{ tipo }}"
               data-carga="/agente/prompts/{{ tipo }}/historial" data-carga-en="historial-{{ tipo }}-contenido">
         Historial del prompt
       </button>
-      {% endif %}
       <form method="post" action="/agente/prompts/{{ tipo }}" class="formulario-prompt">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label for="prompt-{{ tipo }}">Instrucción (prompt) <span class="requerido">*</span></label>
