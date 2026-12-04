@@ -253,12 +253,14 @@ def instrucciones_del_agente(request: Request, usuario=Depends(security.requiere
 
 
 @router.post("/agente/subagentes")
-def crear_subagente(request: Request, nombre: str = Form(...), csrf: str = Form(""),
-                    usuario=Depends(security.requiere_negocio)):
+def crear_subagente(
+    request: Request, nombre: str = Form(...), descripcion: str = Form(""),
+    csrf: str = Form(""), usuario=Depends(security.requiere_negocio),
+):
     security.verificar_csrf(request, csrf)
     proyecto = _proyecto_del_usuario(usuario)
     try:
-        subagentes.crear(proyecto["id"], nombre)
+        subagentes.crear(proyecto["id"], nombre, descripcion)
     except ValueError as exc:
         return RedirectResponse(f"/agente/instrucciones?error={quote(str(exc))}", status_code=303)
     return RedirectResponse("/agente/instrucciones?aviso=Subagente+creado", status_code=303)
@@ -267,6 +269,7 @@ def crear_subagente(request: Request, nombre: str = Form(...), csrf: str = Form(
 @router.post("/agente/subagentes/{tipo}")
 def configurar_subagente(
     request: Request, tipo: str, nombre: str = Form(""), accion: str = Form(...),
+    descripcion: str | None = Form(None),
     csrf: str = Form(""), usuario=Depends(security.requiere_negocio),
 ):
     security.verificar_csrf(request, csrf)
@@ -275,7 +278,7 @@ def configurar_subagente(
         raise HTTPException(status_code=404, detail="Subagente inexistente")
     try:
         if accion == "renombrar":
-            subagentes.renombrar(proyecto["id"], tipo, nombre)
+            subagentes.actualizar_datos(proyecto["id"], tipo, nombre, descripcion)
         elif accion in {"activar", "desactivar"}:
             activo = accion == "activar"
             if activo and tipo.startswith("sub_") and not instrucciones.activa(proyecto["id"], tipo)["contenido"]:

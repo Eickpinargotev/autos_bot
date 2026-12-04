@@ -48,12 +48,22 @@
 </dialog>
 
 {% macro tarjeta(tipo) %}
-  {% set meta = prompts[tipo].meta %}
+  {% set datos = prompts[tipo] %}
+  {% set meta = datos.meta %}
+  {% set actualizado = meta.get("actualizado_en") or datos.activa.get("creado_en") %}
   <div class="tarjeta-agente">
     <button type="button" class="nodo-agente"
             data-abre="editar-{{ tipo }}"
             aria-label="Editar {{ meta.nombre }}{{ ', inactivo' if not meta.get('activo', true) else '' }}">
-      {{ meta.nombre }}
+      <span class="nodo-agente-nombre">{{ meta.nombre }}</span>
+      <span class="nodo-agente-descripcion">{{ meta.descripcion or "Sin descripción" }}</span>
+      <span class="nodo-agente-fecha">
+        {% if actualizado %}
+        Actualizado <time datetime="{{ actualizado.isoformat() }}">{{ actualizado | fecha }}</time>
+        {% else %}
+        Sin fecha registrada
+        {% endif %}
+      </span>
     </button>
   </div>
 {% endmacro %}
@@ -87,6 +97,9 @@
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <label for="nombre-subagente">Nombre</label>
     <input id="nombre-subagente" name="nombre" required maxlength="120">
+    <label for="descripcion-subagente">Descripción</label>
+    <textarea id="descripcion-subagente" name="descripcion" required maxlength="240" rows="3"
+              placeholder="Qué consultas o tareas atiende"></textarea>
     <p class="sub">Guarda su prompt y actívalo para que el orquestador pueda derivarle conversaciones.</p>
     <button type="submit" class="primario">Crear subagente</button>
   </form>
@@ -130,7 +143,10 @@
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <input type="hidden" name="accion" value="renombrar">
         <label>Nombre <input name="nombre" value="{{ datos.meta.nombre }}" required maxlength="120"></label>
-        <button type="submit" class="mini">Guardar nombre</button>
+        <label for="descripcion-{{ tipo }}">Descripción</label>
+        <textarea id="descripcion-{{ tipo }}" name="descripcion" required maxlength="240"
+                  rows="3">{{ datos.meta.descripcion }}</textarea>
+        <button type="submit" class="mini">Guardar datos</button>
       </form>
       <form method="post" action="/agente/subagentes/{{ tipo }}" class="estado-subagente">
         <input type="hidden" name="csrf" value="{{ csrf }}">

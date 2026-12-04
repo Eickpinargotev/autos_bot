@@ -61,10 +61,25 @@ def test_alta_simple_es_independiente_y_permanece_vacia_al_reiniciar(sesion_admi
 
     csrf = token_csrf(cliente)
     cliente.post("/agente/subagentes", data={"csrf": csrf, "nombre": "Citas"})
+    assert subagentes.listar(proyecto_id) == []
+    cliente.post("/agente/subagentes", data={
+        "csrf": csrf, "nombre": "Citas", "descripcion": "Orienta las solicitudes de citas.",
+    })
     agente = subagentes.listar(proyecto_id)[0]
     codigo = agente["tipo"]
     assert not agente["activo"]
+    assert agente["descripcion"] == "Orienta las solicitudes de citas."
+    assert agente["actualizado_en"] is not None
     cliente.post(f"/agente/prompts/{codigo}", data={"csrf": csrf, "contenido": "Organiza las solicitudes."})
+    fecha_prompt = instrucciones.activa(proyecto_id, codigo)["creado_en"]
+    assert subagentes.listar(proyecto_id)[0]["actualizado_en"] == fecha_prompt
+    cliente.post(f"/agente/subagentes/{codigo}", data={
+        "csrf": csrf, "accion": "renombrar", "nombre": "Citas", "descripcion": "Coordina citas pendientes.",
+    })
+    actualizado = subagentes.listar(proyecto_id)[0]
+    assert actualizado["descripcion"] == "Coordina citas pendientes."
+    assert actualizado["actualizado_en"] >= fecha_prompt
+    assert "Coordina citas pendientes." in cliente.get("/agente/instrucciones").text
     cliente.post(f"/agente/subagentes/{codigo}", data={"csrf": csrf, "accion": "activar"})
     assert subagentes.listar(proyecto_id)[0]["activo"] is True
     respaldo = cliente.get("/agente/prompts.json").json()
@@ -84,9 +99,14 @@ def test_lienzo_de_enrique_conserva_roles_y_permite_ampliar(sesion_cliente):
 
     prompt_enrique = instrucciones.activa(1, "supervisor")
     csrf = token_csrf(cliente)
-    cliente.post("/agente/subagentes", data={"csrf": csrf, "nombre": "Pagos"})
+    cliente.post("/agente/subagentes", data={
+        "csrf": csrf, "nombre": "Pagos", "descripcion": "Atiende preguntas de pago.",
+    })
     nuevo = next(agente for agente in subagentes.listar(1) if agente["tipo"] not in historicos)
     assert not nuevo["activo"]
     html = cliente.get("/agente/instrucciones").text
     assert "Orquestador" in html and "Pagos" in html
+    assert "Gestiona el alquiler del vehículo" in html
+    assert "Atiende preguntas de pago." in html
+    assert '<time datetime="' in html
     assert instrucciones.activa(1, "supervisor") == prompt_enrique

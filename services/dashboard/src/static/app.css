@@ -882,7 +882,7 @@ button.capacidad-agente {
 .panel-prompts {
   container: mapa-agentes / inline-size;
   --linea-agentes: color-mix(in srgb, var(--ok) 60%, var(--borde));
-  --nodo-agente-min: 7.75rem;
+  --nodo-agente-min: 9rem;
   padding: 0;
   background-image: radial-gradient(circle, color-mix(in srgb, var(--tenue) 34%, transparent) .75px, transparent 1px);
   background-size: 20px 20px;
@@ -907,10 +907,11 @@ button.capacidad-agente {
 .rama-agente .tarjeta-agente { height: 100%; }
 button.nodo-agente {
   display: grid;
-  align-items: center;
+  grid-template-rows: auto 1fr auto;
+  align-items: start;
   justify-items: start;
+  gap: 7px;
   min-width: var(--nodo-agente-min);
-  min-height: 48px;
   height: 100%;
   width: 100%;
   padding: 10px 14px;
@@ -921,9 +922,20 @@ button.nodo-agente {
   overflow-wrap: anywhere;
 }
 .nodo-raiz > .tarjeta-agente > .nodo-agente {
-  min-width: 10rem;
   border-color: var(--linea-agentes);
 }
+.nodo-agente-nombre { font-weight: 650; }
+.nodo-agente-descripcion { color: var(--suave); font-size: 12px; line-height: 1.4; }
+.nodo-agente-fecha {
+  border-top: 1px solid var(--borde);
+  padding-top: 6px;
+  width: 100%;
+  color: var(--suave);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.nodo-agente-fecha time { display: block; }
+.nodo-raiz { width: min(18rem, 100%); }
 button.nodo-agente:hover { background: var(--elevado); border-color: var(--linea-agentes); }
 .nodo-agente:focus-visible,
 .mapa-agentes-desplazamiento:focus-visible {
@@ -933,7 +945,7 @@ button.nodo-agente:hover { background: var(--elevado); border-color: var(--linea
 .mapa-agentes-vacio { margin: 16px 0 0; padding: 2px 5px; background: var(--panel); }
 .estado-subagente { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
 
-@container mapa-agentes (min-width: 54rem) {
+@container mapa-agentes (min-width: 62rem) {
   .arbol-horizontal { justify-items: center; }
   .arbol-horizontal .nodo-raiz.tiene-hijos { padding-bottom: 28px; }
   .arbol-horizontal .nodo-raiz.tiene-hijos::after {

@@ -150,13 +150,17 @@ def todas_para_panel(proyecto_id: int, limite_historial: int = 20) -> dict[str, 
 def metadatos_del_proyecto(proyecto_id: int, *, catalogo=None) -> dict[str, dict]:
     agentes = subagentes.listar(proyecto_id) if catalogo is None else catalogo
     return {
-        "supervisor": {**METADATOS["supervisor"], "nombre": "Orquestador"},
+        "supervisor": {
+            **METADATOS["supervisor"], "nombre": "Orquestador",
+            "descripcion": "Atiende las consultas y las deriva a un subagente cuando corresponde.",
+        },
         **{
             a["tipo"]: {
                 "nombre": a["nombre"],
                 "codigo": METADATOS.get(a["tipo"], {}).get("codigo", a["tipo"].upper()),
                 "destino": a["tipo"].upper(),
-                "descripcion": "Atiende las consultas que le asigna el orquestador.",
+                "descripcion": a["descripcion"] or METADATOS.get(a["tipo"], {}).get("descripcion", ""),
+                "actualizado_en": a["actualizado_en"],
                 "activo": a["activo"],
             }
             for a in agentes
