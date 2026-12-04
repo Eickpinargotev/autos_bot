@@ -128,7 +128,7 @@ def test_el_cambio_de_contrasena_sigue_funcionando_desde_mi_cuenta(sesion_admin)
 
 def test_la_cuenta_del_cliente_se_crea_desde_su_perfil(sesion_admin):
     """Antes eran tres pantallas para una sola idea: «este proyecto necesita entrar»."""
-    negocio = clientes_whatsapp.crear("Escuela de manejo")
+    negocio = clientes_whatsapp.crear("Escuela de manejo", modo_atencion="especialistas")
 
     respuesta = sesion_admin.post(
         f"/admin/negocios/{negocio['id']}/cuenta/crear",

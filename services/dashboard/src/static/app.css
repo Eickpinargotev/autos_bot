@@ -1430,3 +1430,30 @@ dialog.editor-fragmento[open] {
   .fragmento-acciones { padding-inline: 14px; gap: 8px; }
   .fragmento-acciones > .linea { flex: 1; }
 }
+
+.agentes-orquestador {
+  display: grid;
+  max-width: 25rem;
+  margin-inline: auto;
+}
+
+.agentes-subnivel {
+  position: relative;
+  border-top: 1px solid var(--borde, #58677a);
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+}
+
+.agentes-subnivel::before {
+  content: "";
+  position: absolute;
+  height: 1.5rem;
+  width: 1px;
+  background-color: var(--borde, #58677a);
+  bottom: 100%;
+  left: 50%;
+}
+
+.capacidad-agente {
+  border-radius: 999px;
+}

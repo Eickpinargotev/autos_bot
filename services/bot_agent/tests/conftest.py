@@ -165,5 +165,11 @@ def _aisla_servicios(monkeypatch):
     monkeypatch.setattr(fragmentos_repo, "obtener", MagicMock(return_value=False))
     monkeypatch.setattr(fragmentos_repo, "variante_de", MagicMock(return_value=None))
 
+    from src.infrastructure.repositories import instrucciones_repository
+
+    # Los tests clásicos ejercen el catálogo de compatibilidad. Las pruebas del
+    # registro por proyecto suministran expresamente las filas que necesitan.
+    monkeypatch.setattr(instrucciones_repository, "subagentes_activos", lambda: None)
+
     with ambito_proyecto(1):
         yield

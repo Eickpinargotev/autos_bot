@@ -26,6 +26,7 @@ from src.services import (
     fragmentos,
     fragmentos_json,
     instrucciones,
+    subagentes,
     trazabilidad,
 )
 
@@ -227,52 +228,78 @@ def archivar_categoria_fragmento(request: Request, categoria_id: int, csrf: str 
     return RedirectResponse(f"/agente/fragmentos?aviso={quote(aviso)}", status_code=303)
 
 def _validar_prompt_del_perfil(proyecto: dict, tipo: str):
-    if proyecto.get("modo_atencion") == "recepcion_simple" and tipo != "supervisor":
+    meta = instrucciones.metadatos_del_proyecto(proyecto["id"]).get(tipo)
+    if meta is None:
         raise HTTPException(status_code=404, detail="Opción no disponible para este proyecto")
+    return meta
 
 
 @router.get("/agente/instrucciones")
 def instrucciones_del_agente(request: Request, usuario=Depends(security.requiere_negocio)):
     proyecto = _proyecto_del_usuario(usuario)
-    simple = proyecto.get("modo_atencion") == "recepcion_simple"
-    tipos = ("supervisor",) if simple else instrucciones.TIPOS_EDITABLES
-    prompts = (
-        {"supervisor": instrucciones.activa(proyecto["id"], "supervisor")}
-        if simple else instrucciones.activas_para_panel(proyecto["id"])
-    )
+    agentes = subagentes.listar(proyecto["id"])
+    metadatos = instrucciones.metadatos_del_proyecto(proyecto["id"], catalogo=agentes)
+    prompts = instrucciones.activas_para_panel(proyecto["id"], metadatos)
     config_recordatorios = instrucciones.configuracion_recordatorios(proyecto["id"])
     minutos = int(config_recordatorios.get("intervalo_minutos") or 60)
-    if minutos % 60 == 0:
-        config_recordatorios["cantidad"] = minutos // 60
-        config_recordatorios["unidad"] = "horas"
-    else:
-        config_recordatorios["cantidad"] = minutos
-        config_recordatorios["unidad"] = "minutos"
+    config_recordatorios["cantidad"] = minutos // 60 if minutos % 60 == 0 else minutos
+    config_recordatorios["unidad"] = "horas" if minutos % 60 == 0 else "minutos"
     return render(
-        request,
-        "instrucciones.html",
-        usuario,
-        prompts={
-            tipo: {"activa": prompts[tipo], "meta": (
-                {
-                    "nombre": "Recepción simple",
-                    "codigo": "recepcion_simple",
-                    "descripcion": "Responde los mensajes entrantes del proyecto.",
-                } if simple else instrucciones.METADATOS[tipo]
-            )}
-            for tipo in tipos
-        },
-        tipos=tipos,
-        recepcion_simple=simple,
-        config_recordatorios=config_recordatorios,
-        limite=instrucciones.LIMITE,
+        request, "instrucciones.html", usuario,
+        prompts={tipo: {"activa": prompts[tipo], "meta": meta} for tipo, meta in metadatos.items()},
+        tipos=metadatos, agentes=agentes, rag_habilitado=proyecto.get("rag_habilitado", False),
+        config_recordatorios=config_recordatorios, limite=instrucciones.LIMITE,
     )
+
+
+@router.post("/agente/subagentes")
+def crear_subagente(request: Request, nombre: str = Form(...), csrf: str = Form(""),
+                    usuario=Depends(security.requiere_negocio)):
+    security.verificar_csrf(request, csrf)
+    proyecto = _proyecto_del_usuario(usuario)
+    try:
+        subagentes.crear(proyecto["id"], nombre)
+    except ValueError as exc:
+        return RedirectResponse(f"/agente/instrucciones?error={quote(str(exc))}", status_code=303)
+    return RedirectResponse("/agente/instrucciones?aviso=Subagente+creado", status_code=303)
+
+
+@router.post("/agente/subagentes/{tipo}")
+def configurar_subagente(
+    request: Request, tipo: str, nombre: str = Form(""), accion: str = Form(...),
+    csrf: str = Form(""), usuario=Depends(security.requiere_negocio),
+):
+    security.verificar_csrf(request, csrf)
+    proyecto = _proyecto_del_usuario(usuario)
+    if tipo not in {a["tipo"] for a in subagentes.listar(proyecto["id"])}:
+        raise HTTPException(status_code=404, detail="Subagente inexistente")
+    try:
+        if accion == "renombrar":
+            subagentes.renombrar(proyecto["id"], tipo, nombre)
+        elif accion in {"activar", "desactivar"}:
+            activo = accion == "activar"
+            if activo and tipo.startswith("sub_") and not instrucciones.activa(proyecto["id"], tipo)["contenido"]:
+                raise ValueError("Guarda las instrucciones del subagente antes de activarlo.")
+            subagentes.cambiar_estado(proyecto["id"], tipo, activo)
+        else:
+            raise ValueError("Acción no válida.")
+    except ValueError as exc:
+        return RedirectResponse(f"/agente/instrucciones?error={quote(str(exc))}", status_code=303)
+    return RedirectResponse("/agente/instrucciones?aviso=Subagente+actualizado", status_code=303)
+
+
+@router.post("/agente/rag/configuracion")
+def configurar_rag(request: Request, habilitado: str = Form(""), csrf: str = Form(""),
+                   usuario=Depends(security.requiere_negocio)):
+    security.verificar_csrf(request, csrf)
+    proyecto = _proyecto_del_usuario(usuario)
+    clientes_whatsapp.configurar_rag(proyecto["id"], habilitado == "1")
+    return RedirectResponse("/agente/instrucciones?aviso=Configuración+de+RAG+guardada", status_code=303)
 
 
 @router.get("/agente/prompts.json")
 def descargar_prompts(usuario=Depends(security.requiere_negocio)):
     proyecto = _proyecto_del_usuario(usuario)
-    _validar_prompt_del_perfil(proyecto, "")
     return Response(
         instrucciones.exportar(proyecto),
         media_type="application/json",
@@ -292,7 +319,6 @@ def importar_prompts(
 ):
     security.verificar_csrf(request, csrf)
     proyecto = _proyecto_del_usuario(usuario)
-    _validar_prompt_del_perfil(proyecto, "")
     try:
         cambios = instrucciones.importar(
             proyecto["id"], archivo.file.read(instrucciones.LIMITE_ARCHIVO + 1), usuario["usuario"],
@@ -313,13 +339,9 @@ def historial_del_agente(
     request: Request, tipo: str, usuario=Depends(security.requiere_negocio)
 ):
     proyecto = _proyecto_del_usuario(usuario)
-    _validar_prompt_del_perfil(proyecto, tipo)
+    meta = _validar_prompt_del_perfil(proyecto, tipo)
     try:
         historial = instrucciones.historial(proyecto["id"], tipo)
-        meta = (
-            {"nombre": "Recepción simple"} if proyecto.get("modo_atencion") == "recepcion_simple"
-            else instrucciones.METADATOS[tipo]
-        )
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=404, detail="Tipo de agente desconocido") from exc
     return render_fragmento(

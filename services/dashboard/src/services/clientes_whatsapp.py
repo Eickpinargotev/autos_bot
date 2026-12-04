@@ -165,7 +165,7 @@ def resumen_actividad(proyecto_id: int) -> dict[str, Any]:
     return fila or {}
 
 
-def crear(nombre: str, numero: str = "", modo_atencion: str = "especialistas") -> dict[str, Any]:
+def crear(nombre: str, numero: str = "", modo_atencion: str = "recepcion_simple") -> dict[str, Any]:
     nombre = str(nombre or "").strip()
     if not nombre:
         raise ValueError("El nombre del cliente no puede estar vacío.")
@@ -344,4 +344,11 @@ def actualizar_numero(cliente_id: int, numero: str) -> int:
     return pool.ejecutar(
         "UPDATE clientes_whatsapp SET numero = %s WHERE id = %s",
         (str(numero or "").strip()[:40], int(cliente_id)),
+    )
+
+
+def configurar_rag(proyecto_id: int, habilitado: bool) -> None:
+    pool.ejecutar(
+        "UPDATE clientes_whatsapp SET rag_habilitado = %s WHERE id = %s",
+        (habilitado, proyecto_id),
     )

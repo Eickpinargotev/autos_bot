@@ -36,7 +36,9 @@ def allowed_fragments(role: str) -> set[str]:
     desde_panel = fragmentos_repository.disponibles()
     if desde_panel is not None:
         return set(desde_panel)
-    return set(visible_fragment_ids())
+    from src.infrastructure.repositories import clientes_whatsapp_repo
+
+    return set() if clientes_whatsapp_repo.es_recepcion_simple() else set(visible_fragment_ids())
 
 
 @dataclass

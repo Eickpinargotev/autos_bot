@@ -37,7 +37,6 @@ from src.application.unified_agent import (
     RAG_TOKEN,
     SAFE_CLARIFY_MESSAGE,
     AgentDecision,
-    RecepcionSimpleAgent,
     SpecialistAgent,
     SupervisorAgent,
 )
@@ -88,6 +87,10 @@ class AgentGraphState(TypedDict, total=False):
     area: str
     tried_areas: list[str]
     internal_note: str
+    agentes: dict[str, str]
+    neutro: bool
+    rag_habilitado: bool
+    perfil_configurado: bool
     turn: _ExpandedTurn
     replies: list[str]
     reminder: dict[str, Any] | None
@@ -108,7 +111,6 @@ class AgentPipeline:
 
     def __init__(self):
         self.supervisor = SupervisorAgent()
-        self.recepcion_simple = RecepcionSimpleAgent()
         self.specialists = {area: SpecialistAgent(area) for area in SPECIALIST_AREAS}
         self.rag = RagService()
         self.graph = self._build_graph()
@@ -121,17 +123,9 @@ class AgentPipeline:
         user_name: str = "Desconocido",
     ) -> TurnResult:
         channel_value = channel.value if isinstance(channel, Channel) else channel
-        if clientes_whatsapp_repo.es_recepcion_simple():
-            estado = ConversationStateRepo.get(channel_value, user_id)
-            decision = self.recepcion_simple.decide(text, estado, client_id=user_id, canal=channel_value)
-            historial = self._append_history(
-                estado.conversation_history, text, decision.messages, "agent_reply", agent=SUPERVISOR_ROLE,
-            )
-            ConversationStateRepo.set(channel_value, user_id, ConversationState(
-                flow=AGENT_FLOW, user_name=user_name if user_name != "Desconocido" else estado.user_name,
-                last_messages=decision.messages, conversation_history=historial,
-            ))
-            return TurnResult(replies=decision.messages)
+        neutro = clientes_whatsapp_repo.es_recepcion_simple()
+        agentes = instrucciones_repository.subagentes_activos()
+        rag = instrucciones_repository.rag_habilitado() if agentes is not None else not neutro
 
         result = self.graph.invoke({
             "channel": channel_value,
@@ -140,6 +134,10 @@ class AgentPipeline:
             "text": text,
             "tried_areas": [],
             "internal_note": "",
+            "agentes": ({} if neutro else {area: area for area in SPECIALIST_AREAS}) if agentes is None else agentes,
+            "perfil_configurado": agentes is not None or neutro,
+            "neutro": neutro,
+            "rag_habilitado": rag,
         })
         return TurnResult(
             replies=result.get("replies", []),
@@ -193,7 +191,7 @@ class AgentPipeline:
 
     def _entry_route(self, state: AgentGraphState) -> str:
         active = state["stored"].active_agent
-        if active in SPECIALIST_AREAS:
+        if active in state.get("agentes", SPECIALIST_AREAS):
             return "specialist"
         return "supervisor"
 
@@ -225,12 +223,18 @@ class AgentPipeline:
         if user_name != "Desconocido":
             stored.user_name = user_name
         update: AgentGraphState = {"stored": stored}
-        if stored.active_agent in SPECIALIST_AREAS:
+        if stored.active_agent in state.get("agentes", SPECIALIST_AREAS):
             update["area"] = stored.active_agent
         return update
 
     def _supervisor(self, state: AgentGraphState) -> AgentGraphState:
-        decision = self.supervisor.decide(
+        agente = self.supervisor
+        if state.get("perfil_configurado"):
+            agente = agente.en_proyecto(
+                state["agentes"], rag=state["rag_habilitado"],
+                neutro=state["neutro"], publicidad=not state["neutro"],
+            )
+        decision = agente.decide(
             state["text"],
             state["stored"],
             client_id=state["user_id"],
@@ -241,7 +245,8 @@ class AgentPipeline:
         # Anti ping-pong: no re-enrutar a un área que ya intentó este turno,
         # ni encadenar más de MAX_AREAS_PER_TURN especialistas por turno.
         if decision.action == "route" and (
-            decision.target in tried or len(tried) >= MAX_AREAS_PER_TURN
+            decision.target not in state.get("agentes", SPECIALIST_AREAS)
+            or decision.target in tried or len(tried) >= MAX_AREAS_PER_TURN
         ):
             decision = AgentDecision(
                 action="reply",
@@ -257,7 +262,17 @@ class AgentPipeline:
 
     def _specialist(self, state: AgentGraphState) -> AgentGraphState:
         area = state["area"]
-        decision = self.specialists[area].decide(
+        agente = self.specialists.get(area)
+        if agente is None:
+            agente = SpecialistAgent(area)
+        if state.get("perfil_configurado"):
+            historico = not state["neutro"] and area in SPECIALIST_AREAS
+            destinos = {codigo: nombre for codigo, nombre in state["agentes"].items() if codigo != area}
+            agente = agente.en_proyecto(
+                destinos if historico else {}, rag=state["rag_habilitado"],
+                neutro=not historico, publicidad=historico, devolver=True,
+            )
+        decision = agente.decide(
             state["text"],
             state["stored"],
             client_id=state["user_id"],
@@ -273,7 +288,10 @@ class AgentPipeline:
         if decision.action == "defer":
             # Destino directo solo si es un área nueva y no se agotó el tope
             # por turno; si no, el defer cae al supervisor (sin destino).
-            if decision.target and (decision.target in tried or len(tried) >= MAX_AREAS_PER_TURN):
+            if decision.target and (
+                decision.target not in state.get("agentes", SPECIALIST_AREAS)
+                or decision.target in tried or len(tried) >= MAX_AREAS_PER_TURN
+            ):
                 decision.target = ""
             if decision.target:
                 update["area"] = decision.target
@@ -298,7 +316,7 @@ class AgentPipeline:
             state["user_id"],
             state["channel"],
             allowed,
-            current_message=state["text"],
+            current_message=state["text"], rag_habilitado=state.get("rag_habilitado", True),
         )
 
         # Anti-bucle determinista: si el turno reproduce exactamente lo que el
@@ -323,6 +341,7 @@ class AgentPipeline:
         channel_value: str,
         allowed: set[str],
         current_message: str = "",
+        rag_habilitado: bool = True,
     ) -> _ExpandedTurn:
         turn = _ExpandedTurn()
         for message in decision.messages:
@@ -331,6 +350,12 @@ class AgentPipeline:
                 # más pasos del proceso mientras su duda sigue abierta.
                 break
             if RAG_TOKEN in message:
+                if not rag_habilitado:
+                    aclaracion = "Por ahora no tengo esa información confirmada."
+                    turn.replies.append(aclaracion)
+                    turn.history_messages.append(aclaracion)
+                    turn.rag_missed = True
+                    continue
                 if turn.rag_processed:
                     continue
                 turn.rag_processed = True
@@ -606,7 +631,7 @@ class AgentPipeline:
             ),
             # Routing pegajoso: el especialista que respondió se queda con la
             # conversación; una respuesta del supervisor no fija especialista.
-            active_agent=decider if decider in SPECIALIST_AREAS else "",
+            active_agent=decider if decider in state.get("agentes", SPECIALIST_AREAS) else "",
         )
         ConversationStateRepo.set(state["channel"], state["user_id"], new_state)
 

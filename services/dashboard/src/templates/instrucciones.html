@@ -1,26 +1,25 @@
 {% extends "base.html" %}
-{% block titulo %}{{ "Prompt de recepción" if recepcion_simple else "Prompts de los agentes" }}{% endblock %}
+{% block titulo %}Agentes{% endblock %}
 
 {% block contenido %}
 <section class="cabecera-prompts">
-  <div class="acento-prompts" aria-hidden="true"></div>
   <div class="titulo-con-acciones titulo-prompts">
-    <div>
-      <h1>{{ "Prompt de recepción" if recepcion_simple else "Ajustar agentes IA" }}</h1>
-      {% if not recepcion_simple %}
-      <p class="sub">Configura y ajusta el comportamiento de cada agente de forma independiente.</p>
-      {% endif %}
-    </div>
-    {% if not recepcion_simple %}
+    <h1>Agentes</h1>
     <div class="acciones-cabecera">
       <a class="boton mini" href="/agente/prompts.json" download>Descargar prompts</a>
       <button type="button" class="mini" data-abre="importar-prompts">Cargar prompts</button>
     </div>
-    {% endif %}
+  </div>
+  <div class="acciones-cabecera">
+    <button type="button" class="mini capacidad-agente" data-abre="editar-recordatorio">
+      Recordatorios · {{ "Activos" if config_recordatorios.habilitado else "Inactivos" }}
+    </button>
+    <button type="button" class="mini capacidad-agente" data-abre="editar-rag">
+      Respuestas RAG · {{ "Activas" if rag_habilitado else "Inactivas" }}
+    </button>
   </div>
 </section>
 
-{% if not recepcion_simple %}
 <dialog class="flotante" id="importar-prompts">
   <div class="cabecera">
     <h2>Cargar prompts</h2>
@@ -37,20 +36,17 @@
     </footer>
   </form>
 </dialog>
-{% endif %}
 
-<section class="panel panel-prompts">
-  <div class="rejilla-agentes">
-  {% for tipo in tipos %}
+{% macro tarjeta(tipo) %}
     {% set datos = prompts[tipo] %}
     {% set activa = datos.activa %}
     <article class="tarjeta-agente">
       <header class="tarjeta-agente-cabecera">
         <div>
           <h2>{{ datos.meta.nombre }}</h2>
-          <p>{{ datos.meta.codigo }}</p>
+          <p>{{ datos.meta.get("destino", datos.meta.codigo) }}</p>
         </div>
-        {% if tipo == 'recordatorio' and not config_recordatorios.habilitado %}
+        {% if not datos.meta.get('activo', true) %}
           <span class="estado-agente inactivo">Inactivo</span>
         {% else %}
           <span class="estado-agente">Activo</span>
@@ -70,12 +66,49 @@
           <button type="button" class="mini boton-con-icono" data-abre="editar-{{ tipo }}">
             <span aria-hidden="true">✎</span> Editar
           </button>
+          {% if tipo != 'supervisor' %}
+          <form method="post" action="/agente/subagentes/{{ tipo }}">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <input type="hidden" name="accion" value="{{ 'desactivar' if datos.meta.activo else 'activar' }}">
+            <button class="mini" type="submit">{{ "Desactivar" if datos.meta.activo else "Activar" }}</button>
+          </form>
+          {% endif %}
         </div>
       </div>
     </article>
-  {% endfor %}
+{% endmacro %}
+
+<section class="panel panel-prompts">
+  <div class="agentes-orquestador">{{ tarjeta("supervisor") }}</div>
+  <div class="agentes-subnivel">
+    <div class="titulo-con-acciones">
+      <h2>Subagentes</h2>
+      <button type="button" class="mini" data-abre="crear-subagente">Agregar subagente</button>
+    </div>
+    {% if agentes %}
+    <div class="rejilla-agentes">
+      {% for agente in agentes %}{{ tarjeta(agente.tipo) }}{% endfor %}
+    </div>
+    {% else %}
+    <p class="sub">El orquestador atiende todas las conversaciones.</p>
+    {% endif %}
   </div>
 </section>
+
+<dialog class="flotante" id="crear-subagente">
+  <div class="cabecera">
+    <h2>Agregar subagente</h2>
+    <button type="button" class="cerrar" data-cierra aria-label="Cerrar">×</button>
+  </div>
+  <form class="cuerpo" method="post" action="/agente/subagentes">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="nombre-subagente">Nombre</label>
+    <input id="nombre-subagente" name="nombre" required maxlength="120">
+    <p class="sub">Guarda su prompt y actívalo para que el orquestador pueda derivarle conversaciones.</p>
+    <button type="submit" class="primario">Crear subagente</button>
+  </form>
+</dialog>
+
 
 {% for tipo in tipos %}
   {% set datos = prompts[tipo] %}
@@ -83,16 +116,14 @@
   <dialog class="flotante dialogo-prompt" id="editar-{{ tipo }}">
     <div class="cabecera">
       <div>
-        <h2>Editar agente: {{ datos.meta.nombre }}</h2>
+        <h2>{{ datos.meta.nombre }}</h2>
         <p class="sub codigo-dialogo">{{ datos.meta.codigo }} · versión {{ activa.version }}</p>
       </div>
       <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
     </div>
     <div class="cuerpo">
       <p class="aviso-contrato">
-        {% if recepcion_simple %}
-        Este prompt define cómo responde la recepción a los mensajes entrantes.
-        {% elif tipo == 'rag' %}
+        {% if tipo == 'rag' %}
         Edita las instrucciones para redactar las respuestas del RAG. La consulta del cliente,
         el historial, la información recuperada y el formato JSON se agregan automáticamente.
         {% else %}
@@ -100,6 +131,25 @@
         y el catálogo técnico se agregan automáticamente y permanecen protegidos.
         {% endif %}
       </p>
+
+      {% if tipo == 'rag' %}
+      <form method="post" action="/agente/rag/configuracion" class="config-recordatorio-modal">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <label class="switch">
+          <input type="checkbox" name="habilitado" value="1" {% if rag_habilitado %}checked{% endif %}>
+          <span class="switch-pista" aria-hidden="true"><span class="switch-bola"></span></span>
+          <span>Respuestas RAG activas</span>
+        </label>
+        <button type="submit" class="mini">Guardar configuración</button>
+      </form>
+      {% elif datos.meta.get('activo') is not none %}
+      <form method="post" action="/agente/subagentes/{{ tipo }}" class="config-recordatorio-modal">
+        <input type="hidden" name="csrf" value="{{ csrf }}">
+        <input type="hidden" name="accion" value="renombrar">
+        <label>Nombre <input name="nombre" value="{{ datos.meta.nombre }}" required maxlength="120"></label>
+        <button type="submit" class="mini">Guardar nombre</button>
+      </form>
+      {% endif %}
 
       {% if tipo == 'recordatorio' %}
       <form method="post" action="/agente/recordatorios/configuracion" class="config-recordatorio-modal">
@@ -139,6 +189,12 @@
       </form>
       {% endif %}
 
+      {% if tipo in ('rag', 'recordatorio') %}
+      <button type="button" class="mini" data-abre="historial-{{ tipo }}"
+              data-carga="/agente/prompts/{{ tipo }}/historial" data-carga-en="historial-{{ tipo }}-contenido">
+        Historial del prompt
+      </button>
+      {% endif %}
       <form method="post" action="/agente/prompts/{{ tipo }}" class="formulario-prompt">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label for="prompt-{{ tipo }}">Instrucción (prompt) <span class="requerido">*</span></label>

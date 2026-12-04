@@ -1,7 +1,11 @@
 """Prompts comerciales y recordatorios activos del proyecto."""
 
+import re
+
+from psycopg2.errors import UndefinedColumn, UndefinedTable
+
 from src.application.project_context import proyecto_actual
-from src.infrastructure.repositories.postgres_conn import consultar_uno
+from src.infrastructure.repositories.postgres_conn import consultar, consultar_uno
 
 TIPOS = frozenset({
     "supervisor", "general", "curso_teorico", "alquiler", "clases",
@@ -14,7 +18,7 @@ def activas(tipo: str = "principal") -> str:
     if not proyecto_id:
         return ""
     tipo = str(tipo or "principal").strip().lower()
-    if tipo not in TIPOS:
+    if tipo not in TIPOS and not re.fullmatch(r"sub_[0-9a-f]{12}", tipo):
         return ""
     try:
         fila = consultar_uno(
@@ -27,6 +31,31 @@ def activas(tipo: str = "principal") -> str:
         return ""
     contenido = str((fila or {}).get("contenido") or "").strip()
     return contenido
+
+
+def subagentes_activos() -> dict[str, str] | None:
+    proyecto_id = proyecto_actual()
+    if not proyecto_id:
+        return None
+    try:
+        filas = consultar(
+            "SELECT tipo, nombre FROM proyecto_subagentes WHERE proyecto_id = %s AND activo ORDER BY tipo",
+            (proyecto_id,),
+        )
+    except UndefinedTable:
+        return None
+    return {fila["tipo"].upper(): fila["nombre"] for fila in filas}
+
+
+def rag_habilitado() -> bool:
+    proyecto_id = proyecto_actual()
+    if not proyecto_id:
+        return True
+    try:
+        fila = consultar_uno("SELECT rag_habilitado FROM clientes_whatsapp WHERE id = %s", (proyecto_id,))
+    except UndefinedColumn:
+        return True
+    return bool((fila or {}).get("rag_habilitado", True))
 
 
 def configuracion_recordatorios() -> dict:

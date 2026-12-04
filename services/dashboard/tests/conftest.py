@@ -165,8 +165,8 @@ def _base_limpia():
 
     proyecto = pool.consultar_uno(
         """
-        INSERT INTO clientes_whatsapp (nombre, slug, webhook_token)
-        VALUES ('Proyecto de pruebas', 'proyecto-de-pruebas', 'token-proyecto-de-pruebas')
+        INSERT INTO clientes_whatsapp (nombre, slug, webhook_token, modo_atencion)
+        VALUES ('Proyecto de pruebas', 'proyecto-de-pruebas', 'token-proyecto-de-pruebas', 'especialistas')
         RETURNING id
         """
     )

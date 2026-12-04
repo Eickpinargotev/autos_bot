@@ -37,16 +37,25 @@ def _lista(item, maximo=4):
     return {"type": "array", "items": item, "maxItems": maximo}
 
 
-def decision_tools(role: str) -> list[dict]:
+def decision_tools(
+    role: str, *, destinos: dict[str, str] | None = None,
+    rag: bool = True, publicidad: bool = True, devolver: bool = False,
+) -> list[dict]:
     nombres = sorted(allowed_fragments(role))
     nombre = _texto("Nombre exacto indicado por las instrucciones, sin corchetes.", enum=nombres)
+    destinos = ({area: area for area in SPECIALIST_AREAS if area != role}
+                if destinos is None else destinos)
+    destino = _texto(
+        "Código exacto del agente. " + ", ".join(f"{k}: {v}" for k, v in destinos.items()),
+        enum=list(destinos),
+    )
     pendiente = _texto("Pregunta o acción que queda en manos del cliente; vacío si ninguna.")
     textos = _lista(_texto("Texto conversacional breve, sin etiquetas ni datos de negocio de memoria."))
     definiciones = [
         ("responder_cliente", "Responde conversación breve al cliente. Para información del negocio usa consultar_conocimiento; para mensajes guardados usa enviar_fragmento.",
          {"mensajes": {**textos, "minItems": 1}, "pendiente": pendiente}),
         ("derivar_agente", "Transfiere a otro agente del bot cuando lo indique el playbook. No envía mensajes al cliente. Resume datos conocidos y motivo sin inventar. No se usa para un asesor humano.",
-         {"destino": _texto(enum=[a for a in SPECIALIST_AREAS if a != role]), "reporte": _texto("Contexto y motivo de la derivación.", minLength=1)}),
+         {"destino": destino, "reporte": _texto("Contexto y motivo de la derivación.", minLength=1)}),
         ("handoff_asesor", "Pasa el caso a un asesor humano especializado: crea el reporte y pausa la atención automática. Úsala para revisión humana según las instrucciones, nunca para cambiar de agente del bot.",
          {"reporte": _texto("Motivo y contexto que necesita el asesor.", minLength=1), "mensajes": textos}),
         ("consultar_conocimiento", "Resuelve dudas informativas con el RAG existente. El sistema busca y responde con evidencia. No redactes tú la respuesta. Conserva las preguntas reales y el contexto; hasta tres consultas para dudas múltiples.",
@@ -59,6 +68,22 @@ def decision_tools(role: str) -> list[dict]:
         ("invitacion_ciudad", "Ejecuta la invitación existente por la ciudad indicada, cuando el playbook lo ordene.",
          {"ciudad": _texto(minLength=1)}),
     ]
+    if not rag:
+        definiciones = [item for item in definiciones if item[0] != "consultar_conocimiento"]
+        nombre_respuesta, _, campos_respuesta = definiciones[0]
+        definiciones[0] = (
+            nombre_respuesta,
+            "Responde con la información confirmada del negocio y la conversación. Si falta información, acláralo.",
+            campos_respuesta,
+        )
+    if not publicidad:
+        definiciones = [item for item in definiciones if item[0] != "invitacion_ciudad"]
+    if not destinos:
+        definiciones = [item for item in definiciones if item[0] != "derivar_agente"]
+    if devolver:
+        definiciones.append(("devolver_al_orquestador", "Devuelve el turno para que el orquestador decida.", {
+            "reporte": _texto("Qué necesita el cliente y por qué corresponde devolver el turno.", minLength=1),
+        }))
     # Un catálogo vacío no debe producir enum: [] (esquema no válido).
     if nombres:
         definiciones.insert(0, ("enviar_fragmento", "Envía literalmente el mensaje guardado con el nombre que ordena el prompt. No escribas su contenido ni cambies el nombre. El punto es parte del nombre. Todos los agentes tienen acceso.",
@@ -111,6 +136,8 @@ def tool_decision(name: str, args: dict, tools: list[dict], role: str) -> dict:
         data["messages"] = ([args["mensaje_previo"]] if args["mensaje_previo"] else []) + [f'[[frag:{args["nombre"]}]]']
     elif name == "derivar_agente":
         data.update(action="route" if role == "SUPERVISOR" else "defer", target=args["destino"], report=args["reporte"])
+    elif name == "devolver_al_orquestador":
+        data.update(action="defer", report=args["reporte"])
     elif name == "consultar_conocimiento":
         data.update(action="close" if args["cerrar"] else "reply", rag_query=args["pregunta"], rag_queries=args["consultas"],
                     messages=["[[rag]]", *args["mensajes_despues"], *[f"[[frag:{n}]]" for n in args.get("fragmentos_despues", [])]])

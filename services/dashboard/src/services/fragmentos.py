@@ -380,7 +380,7 @@ def reactivar_categoria(proyecto_id: int, categoria_id: int) -> None:
 
 def validar_referencias_prompt(proyecto_id: int, tipo: str, contenido: str, *, cursor=None) -> None:
     agente = str(tipo or "").upper()
-    if agente not in AGENTES:
+    if agente not in AGENTES and not re.fullmatch(r"SUB_[0-9A-F]{12}", agente):
         return
     referencias = list(dict.fromkeys(_FRAG_RE.findall(str(contenido or ""))))
     if not referencias:

@@ -170,13 +170,12 @@ def negocio_crear(
     request: Request,
     nombre: str = Form(...),
     numero: str = Form(""),
-    modo_atencion: str = Form("especialistas"),
     csrf: str = Form(""),
     usuario=Depends(security.requiere_admin),
 ):
     security.verificar_csrf(request, csrf)
     try:
-        creado = clientes_whatsapp.crear(nombre, numero, modo_atencion)
+        creado = clientes_whatsapp.crear(nombre, numero)
     except ValueError as e:
         return RedirectResponse(f"/admin/negocios?error={quote(str(e))}", status_code=303)
     return RedirectResponse(

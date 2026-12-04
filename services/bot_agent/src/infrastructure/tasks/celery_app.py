@@ -642,8 +642,6 @@ def send_smart_reminder(
     las medidas de seguridad duras (anti-bucle): buffer pendiente, cliente
     bloqueado, nada pendiente, tope de recordatorios o tarea obsoleta.
     """
-    if clientes_whatsapp_repo.es_recepcion_simple():
-        return
     config_recordatorios = instrucciones_repository.configuracion_recordatorios()
     if not config_recordatorios.get("habilitado", True):
         audit.record(user_id, channel, "task_skipped", metadata={"status": "reminders_disabled"})
@@ -726,6 +724,10 @@ def send_smart_reminder(
         _liberar_drenaje_seguro(channel, turno)
         return
     state = current
+    if not instrucciones_repository.configuracion_recordatorios().get("habilitado", True):
+        _liberar_drenaje_seguro(channel, turno)
+        audit.record(user_id, channel, "task_skipped", metadata={"status": "reminders_disabled"})
+        return
 
     try:
         ChannelSenderRegistry.send(

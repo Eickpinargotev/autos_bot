@@ -5,6 +5,7 @@ conservar el grafo, el RAG y los efectos existentes. El código valida también
 los argumentos; fallos de API o llamadas inválidas usan aclaración segura.
 """
 
+from copy import copy
 import json
 import time
 from dataclasses import dataclass, field
@@ -29,7 +30,7 @@ from src.infrastructure.logging.tool_call_logger import ToolCallLogger
 from src.infrastructure.evals.conversation_shots import ShotTraceCollector
 from src.infrastructure.logging.trace_sanitizer import MAX_MODEL_BYTES, sanitize
 from src.infrastructure.repositories.conversation_log_repository import ConversationLogRepository
-from src.infrastructure.repositories import instrucciones_repository
+from src.infrastructure.repositories import clientes_whatsapp_repo, instrucciones_repository
 
 
 client = OpenAI(
@@ -149,14 +150,50 @@ class _DecisionAgent:
     # especialista ya sabe de qué área habla y le basta con uno más barato.
     modelo = settings.OPENAI_MODEL_ESPECIALISTA
 
+    destinos: dict[str, str] | None = None
+    conocimiento = True
+    perfil_neutro = False
+    publicidad = True
+    puede_devolver = False
+
+    def en_proyecto(self, destinos, *, rag, neutro, publicidad, devolver=False):
+        agente = copy(self)
+        agente.destinos = destinos
+        agente.conocimiento = rag
+        agente.perfil_neutro = neutro
+        agente.publicidad = publicidad
+        agente.puede_devolver = devolver
+        return agente
+
     def _valid_actions(self) -> set[str]:
         raise NotImplementedError
 
     def _prompt(self) -> str:
-        return _system_prompt_for(self.role)
+        if self.perfil_neutro:
+            instrucciones = instrucciones_repository.activas(self.role.lower())
+            catalogo = catalog_for_prompt(role=self.role)
+            prompt = (
+                "Atiende según las instrucciones del negocio y el historial. Usa una herramienta habilitada. "
+                "Solo marca un paso pendiente si tu respuesta deja una acción concreta en manos del cliente. "
+                "Nunca inventes información ni afirmes haber realizado gestiones fuera de tus herramientas."
+                f"\n\n{instrucciones}\n\n{catalogo}"
+            )
+        else:
+            prompt = _system_prompt_for(self.role)
+        if not self.conocimiento:
+            prompt += "\nLas búsquedas están desactivadas. Responde solo con datos confirmados o pide una aclaración."
+        if self.destinos is not None:
+            activos = ", ".join(f"{codigo}: {nombre}" for codigo, nombre in self.destinos.items())
+            prompt += f"\nDestinos disponibles para este agente: {activos or 'ninguno'}."
+        return prompt
 
     def _herramientas(self) -> list[dict]:
-        return decision_tools(self.role)
+        if self.destinos is None and self.conocimiento and self.publicidad and not self.puede_devolver:
+            return decision_tools(self.role)
+        return decision_tools(
+            self.role, destinos=self.destinos, rag=self.conocimiento,
+            publicidad=self.publicidad, devolver=self.puede_devolver,
+        )
 
     def decide(
         self,
@@ -298,7 +335,8 @@ class _DecisionAgent:
             messages.insert(0, RAG_TOKEN)
             messages = messages[:MAX_MESSAGES_PER_TURN]
 
-        if action == "route" and target not in SPECIALIST_AREAS:
+        destinos = SPECIALIST_AREAS if self.destinos is None else self.destinos
+        if action == "route" and target not in destinos:
             # Ruta inválida: degrada a aclaración segura.
             action = "reply"
             target = ""
@@ -306,7 +344,7 @@ class _DecisionAgent:
                 messages = [SAFE_CLARIFY_MESSAGE]
         if action == "defer":
             # El defer puede llevar destino sugerido; nunca hacia sí mismo.
-            if target not in SPECIALIST_AREAS or target == self.role:
+            if target not in destinos or target == self.role:
                 target = ""
         elif action != "route":
             target = ""
@@ -384,46 +422,9 @@ class SupervisorAgent(_DecisionAgent):
         return {"reply", "route", "handoff", "close", "city_invitation"}
 
 
-class RecepcionSimpleAgent(SupervisorAgent):
-    def _prompt(self) -> str:
-        return instrucciones_repository.activas("supervisor")
-
-    def _herramientas(self) -> list[dict]:
-        return [{
-            "type": "function",
-            "function": {
-                "name": "responder_cliente",
-                "description": "Envía una respuesta breve al mensaje recibido.",
-                "strict": True,
-                "parameters": {
-                    "type": "object",
-                    "properties": {
-                        "mensajes": {
-                            "type": "array", "minItems": 1, "maxItems": 1,
-                            "items": {"type": "string"},
-                        },
-                    },
-                    "required": ["mensajes"],
-                    "additionalProperties": False,
-                },
-            },
-        }]
-
-    def _validated_decision(self, data: dict, text: str) -> AgentDecision:
-        mensajes = [mensaje.strip() for mensaje in data["messages"] if mensaje.strip()]
-        return AgentDecision(action="reply", messages=mensajes) if mensajes else self._fallback_decision(text)
-
-    def _fallback_decision(self, text: str) -> AgentDecision:
-        return AgentDecision(
-            action="reply",
-            messages=["Gracias por escribirnos. En este momento no podemos confirmar esa información."],
-            source="fallback",
-        )
-
-
 class SpecialistAgent(_DecisionAgent):
     def __init__(self, area: str):
-        if area not in SPECIALIST_AREAS:
+        if area not in SPECIALIST_AREAS and not area.startswith("SUB_"):
             raise ValueError(f"Área desconocida: {area}")
         self.role = area
 
@@ -464,7 +465,13 @@ class FollowupAgent:
             inicio_body = "═══ CUÁNDO NO ENVIAR"
             if inicio_body in body:
                 body = body[body.index(inicio_body):]
-            prompt = f"{FOLLOWUP_TECHNICAL_CONTRACT}\n{body}"
+            contrato = FOLLOWUP_TECHNICAL_CONTRACT
+            if clientes_whatsapp_repo.es_recepcion_simple():
+                contrato = contrato.replace(
+                    "Eres Enrique, la persona que atiende los mensajes de una escuela de manejo en Costa Rica.",
+                    "Eres parte del equipo de atención del negocio.",
+                )
+            prompt = f"{contrato}\n{body}"
             completion = client.chat.completions.create(
                 model=modelo,
                 response_format=FOLLOWUP_RESPONSE_FORMAT,

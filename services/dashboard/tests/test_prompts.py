@@ -142,10 +142,10 @@ def test_la_pagina_muestra_una_tarjeta_y_modales_por_agente(sesion_cliente):
     instrucciones.guardar(1, "Otra versión del supervisor.", "dueño", "supervisor")
     html = sesion_cliente.get("/agente/instrucciones").text
 
-    for meta in instrucciones.METADATOS.values():
+    for meta in instrucciones.metadatos_del_proyecto(1).values():
         assert meta["nombre"] in html
         assert meta["codigo"] in html
-    assert "Editar agente: Alquiler" in html
+    assert "Alquiler" in html
     assert 'data-carga="/agente/prompts/supervisor/historial"' in html
     assert "Recordatorios automáticos activos" in html
     assert 'name="maximo_recordatorios"' in html
@@ -153,7 +153,7 @@ def test_la_pagina_muestra_una_tarjeta_y_modales_por_agente(sesion_cliente):
     assert "CUÁNDO NO ENVIAR" in html
 
     historial = sesion_cliente.get("/agente/prompts/supervisor/historial").text
-    assert "Historial: Supervisor" in historial
+    assert "Historial: Orquestador" in historial
     assert "Rollback" in historial
 
 
@@ -223,7 +223,10 @@ def test_prompt_rag_se_crea_en_proyectos_nuevos_y_la_migracion_no_pisa_ediciones
     original = instrucciones.activa(proyecto["id"], "rag")
     assert original["version"] == 1 and "Responde SOLO" in original["contenido"]
     instrucciones.guardar(1, "Instrucciones propias de mi RAG.", "dueño", "rag")
-    pool.ejecutar(Path("src/db/migrations/041_editor_prompt_rag.sql").read_text())
+    migracion = Path("src/db/migrations/041_editor_prompt_rag.sql").read_text()
+    inicio = migracion.index("INSERT INTO proyecto_instrucciones")
+    fin = migracion.index("CREATE OR REPLACE FUNCTION inicializar_prompts_del_proyecto")
+    pool.ejecutar(migracion[inicio:fin])
     assert instrucciones.activa(1, "rag")["contenido"] == "Instrucciones propias de mi RAG."
     assert instrucciones.activa(1, "rag")["version"] == 2
     assert instrucciones.activa(proyecto["id"], "rag")["contenido"] == original["contenido"]
