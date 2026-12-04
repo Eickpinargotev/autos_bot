@@ -10,8 +10,29 @@
       <code>QUEJA.Q1</code>. El identificador no cambia; cada edición crea una versión recuperable.
     </p>
   </div>
-  <button class="boton primario mini" type="button" data-abre="nueva-categoria">Nueva categoría</button>
+  <div class="acciones-cabecera">
+    <a class="boton mini" href="/agente/fragmentos.json" download>Descargar fragmentos</a>
+    <button class="mini" type="button" data-abre="importar-fragmentos">Cargar fragmentos</button>
+    <button class="boton primario mini" type="button" data-abre="nueva-categoria">Nueva categoría</button>
+  </div>
 </div>
+
+<dialog class="flotante" id="importar-fragmentos">
+  <div class="cabecera">
+    <h2>Cargar fragmentos</h2>
+    <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
+  </div>
+  <form class="cuerpo" method="post" enctype="multipart/form-data" action="/agente/fragmentos/importar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <p>Usa un JSON descargado de este proyecto. Los fragmentos que cambien conservarán sus versiones anteriores.</p>
+    <label for="archivo-fragmentos">Archivo JSON</label>
+    <input id="archivo-fragmentos" type="file" name="archivo" accept=".json,application/json" required>
+    <footer class="pie-dialogo-prompt">
+      <button type="button" class="mini" data-cierra>Cancelar</button>
+      <button type="submit" class="primario">Importar</button>
+    </footer>
+  </form>
+</dialog>
 
 <dialog class="flotante" id="nueva-categoria">
   <div class="cabecera"><h2>Nueva categoría</h2><button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button></div>

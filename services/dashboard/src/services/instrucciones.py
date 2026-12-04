@@ -245,6 +245,7 @@ def _guardar_versiones(
     # Un lote toma los mismos candados que el editor, siempre en el mismo orden.
     with pool.conexion(autocommit=False) as conn:
         with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            fragmentos.bloquear_catalogo(cur, proyecto_id)
             for tipo in sorted(contenidos):
                 cur.execute(
                     "SELECT pg_advisory_xact_lock(%s, %s)",

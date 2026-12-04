@@ -24,6 +24,7 @@ from src.services import (
     clientes_whatsapp,
     diagnostico_conversacion,
     fragmentos,
+    fragmentos_json,
     instrucciones,
     trazabilidad,
 )
@@ -54,6 +55,39 @@ def fragmentos_del_agente(request: Request, usuario=Depends(security.requiere_ne
         nombres_agentes=fragmentos.NOMBRES_AGENTES,
         abierto=int(abierto) if abierto.isdigit() else None,
     )
+
+
+@router.get("/agente/fragmentos.json")
+def descargar_fragmentos(usuario=Depends(security.requiere_negocio)):
+    proyecto_id = _proyecto_del_usuario(usuario)["id"]
+    return Response(
+        fragmentos_json.exportar(proyecto_id),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="proyecto-{proyecto_id}-fragmentos.json"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/agente/fragmentos/importar")
+def importar_fragmentos(
+    request: Request, archivo: UploadFile = File(...), csrf: str = Form(""),
+    usuario=Depends(security.requiere_negocio),
+):
+    security.verificar_csrf(request, csrf)
+    proyecto_id = _proyecto_del_usuario(usuario)["id"]
+    try:
+        cuenta = fragmentos_json.importar(
+            proyecto_id, archivo.file.read(fragmentos_json.LIMITE_ARCHIVO + 1), usuario["usuario"],
+        )
+    except ValueError as exc:
+        return RedirectResponse(f"/agente/fragmentos?error={quote(str(exc))}", status_code=303)
+    aviso = (
+        f"Catálogo importado. Creados: {cuenta['creados']}. Actualizados: {cuenta['actualizados']}. "
+        f"Sin cambios: {cuenta['sin_cambios']}."
+    )
+    return RedirectResponse(f"/agente/fragmentos?aviso={quote(aviso)}", status_code=303)
 
 
 @router.get("/agente/fragmentos/{fragmento_id}/detalle")

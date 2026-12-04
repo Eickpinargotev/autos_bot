@@ -71,10 +71,14 @@ def _mensajes_validos(mensajes: list[str] | tuple[str, ...]) -> list[str]:
     return salida
 
 
-def listar(proyecto_id: int, incluir_archivados: bool = True) -> list[dict[str, Any]]:
+def bloquear_catalogo(cursor, proyecto_id: int) -> None:
+    """Coordina la carga de fragmentos con la edición de los prompts que los usan."""
+    cursor.execute("SELECT pg_advisory_xact_lock(%s, 0)", (-int(proyecto_id),))
+
+
+def listar(proyecto_id: int, incluir_archivados: bool = True, *, cursor=None) -> list[dict[str, Any]]:
     condicion = "" if incluir_archivados else "AND c.activa AND f.activo"
-    filas = pool.consultar(
-        f"""
+    sql = f"""
         SELECT c.id AS categoria_id, c.codigo AS categoria_codigo,
                c.nombre AS categoria_nombre, c.activa AS categoria_activa,
                f.id, f.codigo, f.activo, f.variante_de_id, f.condicion_variante,
@@ -91,9 +95,13 @@ def listar(proyecto_id: int, incluir_archivados: bool = True) -> list[dict[str, 
         WHERE c.proyecto_id = %s {condicion}
         GROUP BY c.id, f.id, v.id
         ORDER BY c.codigo, f.codigo
-        """,
-        (int(proyecto_id),),
-    )
+        """
+    params = (int(proyecto_id),)
+    if cursor is None:
+        filas = pool.consultar(sql, params)
+    else:
+        cursor.execute(sql, params)
+        filas = cursor.fetchall()
     categorias: dict[int, dict[str, Any]] = {}
     for fila in filas:
         cid = int(fila["categoria_id"])
@@ -289,13 +297,17 @@ def restaurar(proyecto_id: int, fragmento_id: int, version: int, usuario: str) -
     return obtener(proyecto_id, fragmento_id)
 
 
-def referencias_activas(proyecto_id: int, fragment_id: str) -> list[str]:
+def referencias_activas(proyecto_id: int, fragment_id: str, *, cursor=None) -> list[str]:
     referencia = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(fragment_id) + r"(?![A-Za-z0-9_])")
     roles = []
-    for fila in pool.consultar(
-        "SELECT tipo, contenido FROM proyecto_instrucciones WHERE proyecto_id = %s AND activa",
-        (int(proyecto_id),),
-    ):
+    sql = "SELECT tipo, contenido FROM proyecto_instrucciones WHERE proyecto_id = %s AND activa"
+    params = (int(proyecto_id),)
+    if cursor is None:
+        filas = pool.consultar(sql, params)
+    else:
+        cursor.execute(sql, params)
+        filas = cursor.fetchall()
+    for fila in filas:
         if referencia.search(str(fila.get("contenido") or "")):
             roles.append(str(fila["tipo"]).upper())
     return roles
