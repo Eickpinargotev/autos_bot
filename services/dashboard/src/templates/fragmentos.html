@@ -54,7 +54,7 @@
   <section class="panel categoria-fragmentos {{ '' if categoria.activa else 'archivada' }}">
     <header class="categoria-fragmentos-cabecera">
       <div>
-        <div class="linea"><h2>{{ categoria.nombre }}</h2><code>{{ categoria.codigo }}</code>{% if not categoria.activa %}<span class="pastilla">Archivada</span>{% endif %}</div>
+        <div class="linea"><h2 id="categoria-fragmentos-{{ categoria.id }}">{{ categoria.nombre }}</h2>{% if not categoria.activa %}<span class="pastilla">Archivada</span>{% endif %}</div>
         <p class="sub">{{ categoria.fragmentos | length }} fragmento{{ '' if categoria.fragmentos | length == 1 else 's' }}</p>
       </div>
       <div class="linea">
@@ -67,23 +67,34 @@
       </div>
     </header>
 
-    <div class="lista-fragmentos">
-    {% for fragmento in categoria.fragmentos %}
-      <article class="fila-fragmento {{ '' if fragmento.activo and categoria.activa else 'archivada' }}"
-               data-abre="fragmento-{{ fragmento.id }}" data-carga="/agente/fragmentos/{{ fragmento.id }}/detalle" data-carga-en="fragmento-{{ fragmento.id }}-contenido" role="button" tabindex="0">
-        <div>
-          <span class="credencial referencia-fragmento" data-copiar>{{ fragmento.fragment_id }}</span>
-          {% if fragmento.variante_de_id %}<span class="pastilla">Variante automática</span>{% endif %}
-          <p>{{ fragmento.mensajes[0] | truncate(130) if fragmento.mensajes else 'Sin mensajes' }}</p>
-        </div>
-        <div class="meta-fragmento">
-          <span>v{{ fragmento.version }}</span>
-          <span>{{ fragmento.mensajes | length }} mensaje{{ '' if fragmento.mensajes | length == 1 else 's' }}</span>
-          <span class="pastilla">Todos los agentes</span>
-        </div>
-      </article>
-    {% else %}<p class="vacio">Todavía no hay fragmentos en esta categoría.</p>{% endfor %}
-    </div>
+    {% if categoria.fragmentos %}
+    <table class="lista-fragmentos" aria-labelledby="categoria-fragmentos-{{ categoria.id }}">
+      <thead>
+        <tr><th scope="col">Código</th><th scope="col">Vista previa</th></tr>
+      </thead>
+      <tbody>
+        {% for fragmento in categoria.fragmentos %}
+        <tr class="fila-fragmento {{ '' if fragmento.activo and categoria.activa else 'archivada' }}">
+          <td>
+            <button class="credencial referencia-fragmento" type="button" data-copiar
+                    aria-label="Copiar código {{ fragmento.fragment_id }}">{{ fragmento.fragment_id }}</button>
+          </td>
+          <td>
+            <button class="vista-previa-fragmento" type="button"
+                    aria-label="Abrir fragmento {{ fragmento.fragment_id }}" aria-haspopup="dialog"
+                    aria-describedby="vista-previa-fragmento-{{ fragmento.id }}"
+                    data-abre="fragmento-{{ fragmento.id }}" data-carga="/agente/fragmentos/{{ fragmento.id }}/detalle"
+                    data-carga-en="fragmento-{{ fragmento.id }}-contenido">
+              <span id="vista-previa-fragmento-{{ fragmento.id }}">{{ fragmento.mensajes[0].split() | join(' ') | truncate(100, true, '…', 0) if fragmento.mensajes else 'Sin mensajes' }}</span>
+            </button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="vacio">Todavía no hay fragmentos en esta categoría.</p>
+    {% endif %}
   </section>
 
   <dialog class="flotante" id="editar-categoria-{{ categoria.id }}">

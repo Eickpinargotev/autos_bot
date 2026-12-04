@@ -975,16 +975,29 @@ button.nodo-agente:hover { background: var(--elevado); border-color: var(--linea
 .categorias-fragmentos { display: flex; flex-direction: column; gap: 18px; }
 .categoria-fragmentos { padding: 0; overflow: hidden; }
 .categoria-fragmentos.archivada, .fila-fragmento.archivada { opacity: .62; }
-.categoria-fragmentos-cabecera { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; padding: 20px 22px; border-bottom: 1px solid var(--borde); background: var(--elevado); }
+.categoria-fragmentos-cabecera { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding: 14px 18px; border-bottom: 1px solid var(--borde); background: var(--elevado); }
 .categoria-fragmentos-cabecera h2, .categoria-fragmentos-cabecera p { margin: 0; }
-.categoria-fragmentos-cabecera code { color: var(--tenue); }
-.lista-fragmentos { display: flex; flex-direction: column; }
-.fila-fragmento { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: 16px 22px; border-bottom: 1px solid var(--borde-suave); cursor: pointer; }
-.fila-fragmento:last-child { border-bottom: 0; }
-.fila-fragmento:hover { background: var(--elevado); }
-.fila-fragmento p { margin: 8px 0 0; color: var(--suave); white-space: pre-line; }
-.referencia-fragmento { display: inline-block; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.meta-fragmento { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; color: var(--tenue); font-size: 12px; }
+.lista-fragmentos { table-layout: fixed; }
+.lista-fragmentos th, .lista-fragmentos td { padding: 7px 12px; vertical-align: middle; }
+.lista-fragmentos th:first-child { width: 10rem; }
+.lista-fragmentos td:last-child { padding: 0; }
+button.referencia-fragmento { max-width: 100%; padding: 3px 7px; overflow-wrap: anywhere; text-align: left; }
+button.vista-previa-fragmento {
+  display: block;
+  width: 100%;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--suave);
+  font-weight: 400;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+button.vista-previa-fragmento:hover { color: var(--texto); }
+button.vista-previa-fragmento:focus-visible { outline-offset: -2px; }
 .editor-mensaje { display: grid; grid-template-columns: 28px minmax(0, 1fr) auto; gap: 10px; align-items: start; margin-bottom: 12px; }
 .editor-mensaje textarea { width: 100%; resize: vertical; }
 .numero-mensaje { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 999px; background: var(--elevado); color: var(--tenue); font-size: 12px; }
@@ -1085,8 +1098,8 @@ dl { margin: 0; }
 
 @media (max-width: 900px) {
   .intervalo-modal { grid-template-columns: 1fr; }
-  .categoria-fragmentos-cabecera, .fila-fragmento { align-items: stretch; flex-direction: column; }
-  .meta-fragmento { justify-content: flex-start; }
+  .categoria-fragmentos-cabecera { align-items: stretch; flex-direction: column; }
+  .lista-fragmentos th:first-child { width: 7.5rem; }
   .asignaciones-fragmento { grid-template-columns: 1fr; }
   .editor-mensaje { grid-template-columns: 28px minmax(0, 1fr); }
   .controles-mensaje { grid-column: 2; flex-direction: row; }
