@@ -68,12 +68,19 @@
   </div>
 {% endmacro %}
 
-<section class="panel panel-prompts" aria-label="Mapa de agentes">
+<section class="panel panel-prompts" aria-label="Mapa de agentes" data-mapa-agentes>
   <div class="mapa-agentes-acciones">
+    <div class="mapa-agentes-controles" role="group" aria-label="Desplazar el mapa" data-mapa-controles hidden>
+      <button type="button" class="mini" data-mapa-avance="-1"
+              aria-label="Desplazar a la izquierda" aria-controls="jerarquia-agentes">←</button>
+      <button type="button" class="mini" data-mapa-avance="1"
+              aria-label="Desplazar a la derecha" aria-controls="jerarquia-agentes">→</button>
+    </div>
     <button type="button" class="mini" data-abre="crear-subagente">Agregar subagente</button>
   </div>
-  <div class="mapa-agentes-desplazamiento" tabindex="0" role="region" aria-label="Jerarquía de agentes">
-    <div class="mapa-agentes-arbol{{ ' arbol-horizontal' if agentes | length <= 6 else '' }}">
+  <div class="mapa-agentes-desplazamiento" id="jerarquia-agentes" tabindex="0"
+       role="region" aria-label="Jerarquía de agentes">
+    <div class="mapa-agentes-arbol">
       <div class="nodo-raiz{{ ' tiene-hijos' if agentes else '' }}">{{ tarjeta("supervisor") }}</div>
       {% if agentes %}
       <ul class="ramas-agentes" aria-label="Subagentes">

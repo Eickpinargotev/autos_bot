@@ -1,4 +1,4 @@
-/* Diez comportamientos, nada más: refresco de fragmentos, edición en línea,
+/* Comportamientos del panel: refresco de fragmentos, edición en línea,
    dos de navegación (menú lateral y menú de cuenta), copiar al portapapeles,
    avisos flotantes, ventanas <dialog>, sus categorías y el visor de
    conversaciones y carga incremental de registros. Todo lo demás son
@@ -1154,5 +1154,40 @@
     var testigo = boton.closest("[data-registros-siguiente]");
     if (testigo && testigo._observadorRegistros) testigo._observadorRegistros.disconnect();
     cargarSiguienteRegistro(testigo);
+  });
+
+  document.querySelectorAll("[data-mapa-agentes]").forEach(function (mapa) {
+    var ventana = mapa.querySelector(".mapa-agentes-desplazamiento");
+    var arbol = mapa.querySelector(".mapa-agentes-arbol");
+    var controles = mapa.querySelector("[data-mapa-controles]");
+    var izquierda = controles.querySelector('[data-mapa-avance="-1"]');
+    var derecha = controles.querySelector('[data-mapa-avance="1"]');
+    var teniaDesborde = false;
+
+    function actualizarControles() {
+      var limite = Math.max(0, ventana.scrollWidth - ventana.clientWidth);
+      var desborda = limite > 1;
+      if (desborda && !teniaDesborde) ventana.scrollLeft = limite / 2;
+      teniaDesborde = desborda;
+      controles.hidden = !desborda;
+      izquierda.disabled = ventana.scrollLeft <= 1;
+      derecha.disabled = ventana.scrollLeft >= limite - 1;
+    }
+
+    controles.addEventListener("click", function (e) {
+      var boton = e.target.closest("[data-mapa-avance]");
+      if (!boton) return;
+      ventana.scrollBy({
+        left: Number(boton.dataset.mapaAvance) * ventana.clientWidth * 0.8,
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      });
+    });
+    ventana.addEventListener("scroll", actualizarControles, { passive: true });
+    if (window.ResizeObserver) {
+      var observador = new ResizeObserver(actualizarControles);
+      observador.observe(ventana);
+      observador.observe(arbol);
+    }
+    actualizarControles();
   });
 })();
