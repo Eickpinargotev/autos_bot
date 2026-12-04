@@ -369,6 +369,8 @@ def transcribir_nota_de_voz(channel: str, user_id: str, user_name: str, payload:
 
 @celery_app.task
 def send_delayed_message_sequence(channel: str, user_id: str, messages: list[str]):
+    if clientes_whatsapp_repo.es_recepcion_simple():
+        return
     intervalo = instrucciones_repository.intervalo_entre_mensajes()
     for indice, msg in enumerate(messages):
         if indice:
@@ -389,6 +391,8 @@ def send_ad_reminder(
     stage: int,
     aplazado_por_silencio: bool | None = None,
 ):
+    if clientes_whatsapp_repo.es_recepcion_simple():
+        return
     if not has_ad_context(channel, user_id):
         audit.record(user_id, channel, "task_skipped", metadata={"status": "ad_context_missing"})
         return
@@ -455,6 +459,8 @@ def send_keyword_reminder(
     ahora. Releerlo también hace que apagar o borrar un recordatorio en el panel
     sirva de algo para los que ya estaban agendados.
     """
+    if clientes_whatsapp_repo.es_recepcion_simple():
+        return
     if not has_keyword_context(channel, user_id):
         audit.record(user_id, channel, "task_skipped", metadata={"status": "keyword_context_missing"})
         return
@@ -636,6 +642,8 @@ def send_smart_reminder(
     las medidas de seguridad duras (anti-bucle): buffer pendiente, cliente
     bloqueado, nada pendiente, tope de recordatorios o tarea obsoleta.
     """
+    if clientes_whatsapp_repo.es_recepcion_simple():
+        return
     config_recordatorios = instrucciones_repository.configuracion_recordatorios()
     if not config_recordatorios.get("habilitado", True):
         audit.record(user_id, channel, "task_skipped", metadata={"status": "reminders_disabled"})
@@ -806,6 +814,8 @@ def create_flow_report_and_block(channel: str, user_id: str, report_reason: str)
 
 @celery_app.task
 def schedule_ad_programmed_messages(channel: str, user_id: str, dia: str, valor: str, hora: str, enlace: str):
+    if clientes_whatsapp_repo.es_recepcion_simple():
+        return
     # Sustitución literal de variables conocidas; no interpreta expresiones ni formato.
     import re
 
@@ -913,6 +923,8 @@ def schedule_keyword_programmed_messages(channel: str, user_id: str, palabra_id:
     grupo, escribe otra palabra o el dueño interviene, los recordatorios
     pendientes se cancelan (`cancel_scheduled_tasks`).
     """
+    if clientes_whatsapp_repo.es_recepcion_simple():
+        return
     tasks = []
     piezas = [
         pieza

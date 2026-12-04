@@ -72,6 +72,36 @@ def generar_password() -> str:
     return secrets.token_urlsafe(12)
 
 
+def crear_para_recepcion(proyecto_id: int, usuario: str, password: str) -> None:
+    """Alta y vínculo en una sola transacción para el perfil recién creado."""
+    usuario = usuario.strip()
+    if not usuario:
+        raise ValueError("Ingrese un nombre de usuario.")
+    password_hash = security.hashear_password(password)
+    with pool.conexion(autocommit=False) as conn:
+        with conn, conn.cursor() as cur:
+            cur.execute(
+                "SELECT usuario_id FROM clientes_whatsapp "
+                "WHERE id = %s AND modo_atencion = 'recepcion_simple' FOR UPDATE",
+                (int(proyecto_id),),
+            )
+            proyecto = cur.fetchone()
+            if not proyecto or proyecto[0] is not None:
+                raise ValueError("El proyecto no está disponible para una cuenta nueva.")
+            cur.execute(
+                "INSERT INTO dashboard_usuarios (usuario, password_hash, rol, debe_cambiar_password) "
+                "VALUES (%s, %s, %s, TRUE) ON CONFLICT DO NOTHING RETURNING id",
+                (usuario, password_hash, security.ROL_CLIENTE),
+            )
+            cuenta = cur.fetchone()
+            if not cuenta:
+                raise ValueError("Ya existe una cuenta con ese usuario.")
+            cur.execute(
+                "UPDATE clientes_whatsapp SET usuario_id = %s WHERE id = %s",
+                (cuenta[0], int(proyecto_id)),
+            )
+
+
 def crear(usuario: str, password: str, rol: str, debe_cambiar: bool = True) -> dict[str, Any]:
     if rol not in (security.ROL_ADMIN, security.ROL_CLIENTE):
         raise ValueError(f"Rol desconocido: {rol}")

@@ -436,7 +436,10 @@ def agregar_pieza(
     security.verificar_csrf(request, csrf)
     if tipo not in ("mensaje", "recordatorio"):
         return _volver_a_palabra(palabra_id, error="Eso no es ni un mensaje ni un recordatorio.")
-    palabras_clave.agregar_pieza(_proyecto_id(usuario), palabra_id, tipo)
+    proyecto_id = _proyecto_id(usuario)
+    if tipo == "recordatorio" and usuario["_proyecto"].get("modo_atencion") == "recepcion_simple":
+        return _volver_a_palabra(palabra_id, error="La recepción simple solo permite mensajes de respuesta.")
+    palabras_clave.agregar_pieza(proyecto_id, palabra_id, tipo)
     return _volver_a_palabra(palabra_id)
 
 

@@ -19,7 +19,7 @@ from src.core.modelos import kwargs_de_auxiliar
 from src.core.prompts import EXTRACT_AD_INFO_PROMPT
 from src.domain.entities import Channel
 from src.application.runtime_context import clear_user_runtime_context, register_ad_context
-from src.infrastructure.repositories import plantillas_repository
+from src.infrastructure.repositories import clientes_whatsapp_repo, plantillas_repository
 from src.infrastructure.repositories.postgres_user_repo import PostgresUserRepo
 from src.infrastructure.tasks.celery_app import send_delayed_message_sequence, schedule_ad_programmed_messages
 from src.infrastructure.logging.tool_call_logger import ToolCallLogger
@@ -47,6 +47,8 @@ class PublicidadService:
 
     @staticmethod
     def handle_invitation_by_city(user_id: str, city_text: str, user_name: str = "Desconocido", channel: Channel | str = Channel.TELEGRAM) -> bool:
+        if clientes_whatsapp_repo.es_recepcion_simple():
+            return False
         channel_value = channel.value if isinstance(channel, Channel) else channel
         clave = PublicidadService._log_record(
             user_id,

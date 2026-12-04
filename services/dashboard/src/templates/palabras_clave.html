@@ -22,10 +22,14 @@
   <div>
     <h1>Palabras clave</h1>
     <p class="sub" style="margin-bottom:0">
+      {% if proyecto and proyecto.modo_atencion == 'recepcion_simple' %}
+      Cuando el cliente escribe una palabra clave configurada, recibe sus mensajes de respuesta. El agente sigue atendiendo las consultas posteriores.
+      {% else %}
       Si el cliente escribe <strong>exactamente</strong> una de estas palabras, y solo
       la palabra, salen sus mensajes y la conversación pasa a manos tuyas: el agente
       deja de responder hasta que tú intervengas. Después salen los recordatorios que
       hayas programado, contados desde ese momento.
+      {% endif %}
     </p>
   </div>
   <div class="acciones-cabecera">
@@ -96,6 +100,7 @@
       <button class="boton mini">Añadir mensaje</button>
     </form>
 
+    {% if not proyecto or proyecto.modo_atencion != 'recepcion_simple' %}
     <hr class="separador">
 
     <h3 style="margin-top:0">Recordatorios</h3>
@@ -113,6 +118,8 @@
       <input type="hidden" name="tipo" value="recordatorio">
       <button class="boton mini">Añadir recordatorio</button>
     </form>
+
+    {% endif %}
 
     <hr class="separador">
 

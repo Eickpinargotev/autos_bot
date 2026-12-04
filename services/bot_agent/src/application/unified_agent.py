@@ -152,6 +152,12 @@ class _DecisionAgent:
     def _valid_actions(self) -> set[str]:
         raise NotImplementedError
 
+    def _prompt(self) -> str:
+        return _system_prompt_for(self.role)
+
+    def _herramientas(self) -> list[dict]:
+        return decision_tools(self.role)
+
     def decide(
         self,
         text: str,
@@ -192,10 +198,10 @@ class _DecisionAgent:
         usage = None
         try:
             messages = [
-                {"role": "system", "content": _system_prompt_for(self.role)},
+                {"role": "system", "content": self._prompt()},
                 {"role": "user", "content": json.dumps(turn_data, ensure_ascii=False)},
             ]
-            tools = decision_tools(self.role)
+            tools = self._herramientas()
             model_kwargs = kwargs_de_decision(
                 self.modelo,
                 reasoning_effort=(
@@ -376,6 +382,43 @@ class SupervisorAgent(_DecisionAgent):
 
     def _valid_actions(self) -> set[str]:
         return {"reply", "route", "handoff", "close", "city_invitation"}
+
+
+class RecepcionSimpleAgent(SupervisorAgent):
+    def _prompt(self) -> str:
+        return instrucciones_repository.activas("supervisor")
+
+    def _herramientas(self) -> list[dict]:
+        return [{
+            "type": "function",
+            "function": {
+                "name": "responder_cliente",
+                "description": "Envía una respuesta breve al mensaje recibido.",
+                "strict": True,
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "mensajes": {
+                            "type": "array", "minItems": 1, "maxItems": 1,
+                            "items": {"type": "string"},
+                        },
+                    },
+                    "required": ["mensajes"],
+                    "additionalProperties": False,
+                },
+            },
+        }]
+
+    def _validated_decision(self, data: dict, text: str) -> AgentDecision:
+        mensajes = [mensaje.strip() for mensaje in data["messages"] if mensaje.strip()]
+        return AgentDecision(action="reply", messages=mensajes) if mensajes else self._fallback_decision(text)
+
+    def _fallback_decision(self, text: str) -> AgentDecision:
+        return AgentDecision(
+            action="reply",
+            messages=["Gracias por escribirnos. En este momento no podemos confirmar esa información."],
+            source="fallback",
+        )
 
 
 class SpecialistAgent(_DecisionAgent):

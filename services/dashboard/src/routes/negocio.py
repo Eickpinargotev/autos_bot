@@ -192,10 +192,20 @@ def archivar_categoria_fragmento(request: Request, categoria_id: int, csrf: str 
         return RedirectResponse(f"/agente/fragmentos?error={quote(str(exc))}", status_code=303)
     return RedirectResponse(f"/agente/fragmentos?aviso={quote(aviso)}", status_code=303)
 
+def _validar_prompt_del_perfil(proyecto: dict, tipo: str):
+    if proyecto.get("modo_atencion") == "recepcion_simple" and tipo != "supervisor":
+        raise HTTPException(status_code=404, detail="Opción no disponible para este proyecto")
+
+
 @router.get("/agente/instrucciones")
 def instrucciones_del_agente(request: Request, usuario=Depends(security.requiere_negocio)):
     proyecto = _proyecto_del_usuario(usuario)
-    prompts = instrucciones.activas_para_panel(proyecto["id"])
+    simple = proyecto.get("modo_atencion") == "recepcion_simple"
+    tipos = ("supervisor",) if simple else instrucciones.TIPOS_EDITABLES
+    prompts = (
+        {"supervisor": instrucciones.activa(proyecto["id"], "supervisor")}
+        if simple else instrucciones.activas_para_panel(proyecto["id"])
+    )
     config_recordatorios = instrucciones.configuracion_recordatorios(proyecto["id"])
     minutos = int(config_recordatorios.get("intervalo_minutos") or 60)
     if minutos % 60 == 0:
@@ -209,10 +219,17 @@ def instrucciones_del_agente(request: Request, usuario=Depends(security.requiere
         "instrucciones.html",
         usuario,
         prompts={
-            tipo: {"activa": prompts[tipo], "meta": instrucciones.METADATOS[tipo]}
-            for tipo in instrucciones.TIPOS_EDITABLES
+            tipo: {"activa": prompts[tipo], "meta": (
+                {
+                    "nombre": "Recepción simple",
+                    "codigo": "recepcion_simple",
+                    "descripcion": "Responde los mensajes entrantes del proyecto.",
+                } if simple else instrucciones.METADATOS[tipo]
+            )}
+            for tipo in tipos
         },
-        tipos=instrucciones.TIPOS_EDITABLES,
+        tipos=tipos,
+        recepcion_simple=simple,
         config_recordatorios=config_recordatorios,
         limite=instrucciones.LIMITE,
     )
@@ -221,6 +238,7 @@ def instrucciones_del_agente(request: Request, usuario=Depends(security.requiere
 @router.get("/agente/prompts.json")
 def descargar_prompts(usuario=Depends(security.requiere_negocio)):
     proyecto = _proyecto_del_usuario(usuario)
+    _validar_prompt_del_perfil(proyecto, "")
     return Response(
         instrucciones.exportar(proyecto),
         media_type="application/json",
@@ -240,6 +258,7 @@ def importar_prompts(
 ):
     security.verificar_csrf(request, csrf)
     proyecto = _proyecto_del_usuario(usuario)
+    _validar_prompt_del_perfil(proyecto, "")
     try:
         cambios = instrucciones.importar(
             proyecto["id"], archivo.file.read(instrucciones.LIMITE_ARCHIVO + 1), usuario["usuario"],
@@ -260,9 +279,13 @@ def historial_del_agente(
     request: Request, tipo: str, usuario=Depends(security.requiere_negocio)
 ):
     proyecto = _proyecto_del_usuario(usuario)
+    _validar_prompt_del_perfil(proyecto, tipo)
     try:
         historial = instrucciones.historial(proyecto["id"], tipo)
-        meta = instrucciones.METADATOS[tipo]
+        meta = (
+            {"nombre": "Recepción simple"} if proyecto.get("modo_atencion") == "recepcion_simple"
+            else instrucciones.METADATOS[tipo]
+        )
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=404, detail="Tipo de agente desconocido") from exc
     return render_fragmento(
@@ -281,6 +304,7 @@ def guardar_instrucciones(
 ):
     security.verificar_csrf(request, csrf)
     proyecto = _proyecto_del_usuario(usuario)
+    _validar_prompt_del_perfil(proyecto, tipo)
     try:
         resultado = instrucciones.guardar(proyecto["id"], contenido, usuario["usuario"], tipo)
     except ValueError as exc:
@@ -299,6 +323,7 @@ def restaurar_instrucciones(
 ):
     security.verificar_csrf(request, csrf)
     proyecto = _proyecto_del_usuario(usuario)
+    _validar_prompt_del_perfil(proyecto, tipo)
     try:
         restaurada = instrucciones.activar(proyecto["id"], version, usuario["usuario"], tipo)
     except ValueError:
@@ -320,6 +345,7 @@ def guardar_configuracion_recordatorios(
 ):
     security.verificar_csrf(request, csrf)
     proyecto = _proyecto_del_usuario(usuario)
+    _validar_prompt_del_perfil(proyecto, "recordatorio")
     try:
         instrucciones.guardar_configuracion_recordatorios(
             proyecto["id"], bool(habilitado), cantidad, unidad, usuario["usuario"],

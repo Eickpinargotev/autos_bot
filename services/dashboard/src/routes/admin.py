@@ -170,12 +170,13 @@ def negocio_crear(
     request: Request,
     nombre: str = Form(...),
     numero: str = Form(""),
+    modo_atencion: str = Form("especialistas"),
     csrf: str = Form(""),
     usuario=Depends(security.requiere_admin),
 ):
     security.verificar_csrf(request, csrf)
     try:
-        creado = clientes_whatsapp.crear(nombre, numero)
+        creado = clientes_whatsapp.crear(nombre, numero, modo_atencion)
     except ValueError as e:
         return RedirectResponse(f"/admin/negocios?error={quote(str(e))}", status_code=303)
     return RedirectResponse(
@@ -261,6 +262,22 @@ def negocio_cuenta_crear(
     cuenta hablaba. La contraseña se muestra una vez, como en el alta normal.
     """
     security.verificar_csrf(request, csrf)
+    negocio = clientes_whatsapp.obtener(negocio_id)
+    if not negocio:
+        raise HTTPException(status_code=404, detail="Ese proyecto no existe")
+    if negocio.get("modo_atencion") == "recepcion_simple":
+        password = usuarios.generar_password()
+        try:
+            usuarios.crear_para_recepcion(negocio_id, nombre, password)
+        except ValueError as error:
+            return RedirectResponse(f"/admin/negocios/{negocio_id}?error={quote(str(error))}", status_code=303)
+        respuesta = render(
+            request, "_cuenta_recepcion_creada.html", usuario,
+            negocio=negocio, cuenta_nueva=nombre.strip(), password_provisional=password,
+        )
+        respuesta.headers["Cache-Control"] = "no-store"
+        return respuesta
+
     nombre = nombre.strip()
     if usuarios.buscar_por_usuario(nombre):
         return RedirectResponse(

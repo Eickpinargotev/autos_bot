@@ -1026,3 +1026,13 @@ Por eso:
 - Los datos importantes viven en volumenes o carpetas persistentes y no deberian tratarse como codigo reemplazable.
 
 Si entiendes esto, ya tienes el modelo mental correcto para desplegar proyectos Docker sin miedo: sabes diferenciar red interna, puerto externo, dominio publico, reverse proxy, volumen persistente y ciclo de vida de datos. Esa es la base real.
+
+## Alta de Clínica dental en el despliegue actual
+
+1. Antes del despliegue, identifica los montajes de PostgreSQL, Qdrant y Redis en EasyPanel. Con el Compose del repositorio normalmente se llaman `autos_postgres_data`, `autos_qdrant_data` y `autos_redis_data`. Usa en EasyPanel los montajes que ya contiene tu instalación. Respalda PostgreSQL, toma un snapshot de la colección de Qdrant y una copia consistente de Redis. Verifica la restauración en un entorno separado, sin los procesos que envían WhatsApp.
+2. Despliega el código en el mismo proyecto. Ejecuta primero las migraciones con el dashboard y luego actualiza el webhook, el bot y Celery. La migración `043_recepcion_simple.sql` agrega un modo de atención con el comportamiento existente como valor por defecto. Conserva los montajes y las conexiones actuales durante todo el despliegue.
+3. Antes del alta, entra al perfil de Enrique. Comprueba sus conversaciones, prompts y documentos, y valida una consulta conocida de su base de conocimiento.
+4. Como administrador, entra a **Proyectos → Nuevo proyecto**. Escribe **Clínica dental**, selecciona **Recepción simple** y deja el número en blanco. En **Cuenta de acceso**, crea **Dueño clínica**. Copia la contraseña provisional que aparece en el panel y entrégasela por privado. La cuenta deberá cambiarla en su primer acceso.
+5. En el perfil dental revisa el único prompt y la lista vacía de palabras clave. Vincula el WhatsApp Business con la sesión y el webhook propios del proyecto dental. Prueba un saludo, una solicitud de cita y una consulta sobre un precio desconocido. Verifica que las respuestas salgan del número dental y que las conversaciones aparezcan solo en su perfil.
+
+Comprueba las bases y los montajes si el perfil de Enrique aparece vacío después de desplegar. Si revierte el código de la aplicación, pausa el WhatsApp dental primero: la versión anterior al modo de recepción no reconoce esa configuración. Conserva la migración y las copias de respaldo.

@@ -1,21 +1,26 @@
 {% extends "base.html" %}
-{% block titulo %}Prompts de los agentes{% endblock %}
+{% block titulo %}{{ "Prompt de recepción" if recepcion_simple else "Prompts de los agentes" }}{% endblock %}
 
 {% block contenido %}
 <section class="cabecera-prompts">
   <div class="acento-prompts" aria-hidden="true"></div>
   <div class="titulo-con-acciones titulo-prompts">
     <div>
-      <h1>Ajustar agentes IA</h1>
+      <h1>{{ "Prompt de recepción" if recepcion_simple else "Ajustar agentes IA" }}</h1>
+      {% if not recepcion_simple %}
       <p class="sub">Configura y ajusta el comportamiento de cada agente de forma independiente.</p>
+      {% endif %}
     </div>
+    {% if not recepcion_simple %}
     <div class="acciones-cabecera">
       <a class="boton mini" href="/agente/prompts.json" download>Descargar prompts</a>
       <button type="button" class="mini" data-abre="importar-prompts">Cargar prompts</button>
     </div>
+    {% endif %}
   </div>
 </section>
 
+{% if not recepcion_simple %}
 <dialog class="flotante" id="importar-prompts">
   <div class="cabecera">
     <h2>Cargar prompts</h2>
@@ -32,6 +37,7 @@
     </footer>
   </form>
 </dialog>
+{% endif %}
 
 <section class="panel panel-prompts">
   <div class="rejilla-agentes">
@@ -84,7 +90,9 @@
     </div>
     <div class="cuerpo">
       <p class="aviso-contrato">
-        {% if tipo == 'rag' %}
+        {% if recepcion_simple %}
+        Este prompt define cómo responde la recepción a los mensajes entrantes.
+        {% elif tipo == 'rag' %}
         Edita las instrucciones para redactar las respuestas del RAG. La consulta del cliente,
         el historial, la información recuperada y el formato JSON se agregan automáticamente.
         {% else %}

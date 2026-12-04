@@ -23,6 +23,8 @@ import hmac
 import time
 from typing import Any
 
+from psycopg2.errors import UndefinedColumn
+
 from src.infrastructure.repositories.postgres_conn import consultar, consultar_uno, ejecutar
 from src.application.project_context import proyecto_actual
 
@@ -193,3 +195,15 @@ def registrar_evento(cliente_id: int, evento: str) -> None:
         )
     except Exception as e:
         print(f"Error registrando el evento del webhook: {e}")
+
+
+def es_recepcion_simple() -> bool:
+    proyecto_id = proyecto_actual()
+    if not proyecto_id:
+        return False
+    try:
+        fila = consultar_uno("SELECT modo_atencion FROM clientes_whatsapp WHERE id = %s", (proyecto_id,))
+    except UndefinedColumn:
+        # Durante el despliegue, aún no se puede crear un perfil simple.
+        return False
+    return (fila or {}).get("modo_atencion") == "recepcion_simple"

@@ -165,10 +165,13 @@ def resumen_actividad(proyecto_id: int) -> dict[str, Any]:
     return fila or {}
 
 
-def crear(nombre: str, numero: str = "") -> dict[str, Any]:
+def crear(nombre: str, numero: str = "", modo_atencion: str = "especialistas") -> dict[str, Any]:
     nombre = str(nombre or "").strip()
     if not nombre:
         raise ValueError("El nombre del cliente no puede estar vacío.")
+
+    if modo_atencion not in {"especialistas", "recepcion_simple"}:
+        raise ValueError("El tipo de atención no es válido.")
 
     slug = _slug(nombre)
     if pool.consultar_uno("SELECT id FROM clientes_whatsapp WHERE slug = %s", (slug,)):
@@ -176,17 +179,18 @@ def crear(nombre: str, numero: str = "") -> dict[str, Any]:
 
     creado = pool.consultar_uno(
         """
-        INSERT INTO clientes_whatsapp (nombre, slug, webhook_token, numero)
-        VALUES (%s, %s, %s, %s)
+        INSERT INTO clientes_whatsapp (nombre, slug, webhook_token, numero, modo_atencion)
+        VALUES (%s, %s, %s, %s, %s)
         RETURNING *
         """,
-        (nombre[:120], slug, _token_nuevo(), str(numero or "").strip()[:40]),
+        (nombre[:120], slug, _token_nuevo(), str(numero or "").strip()[:40], modo_atencion),
     )
     # El proyecto nace con el mismo catálogo conversacional base que sus
     # prompts; a partir de aquí cada cuenta lo versiona de forma independiente.
     from src.services import fragmentos
 
-    fragmentos.sembrar_catalogos_faltantes(creado["id"])
+    if modo_atencion == "especialistas":
+        fragmentos.sembrar_catalogos_faltantes(creado["id"])
     return creado
 
 

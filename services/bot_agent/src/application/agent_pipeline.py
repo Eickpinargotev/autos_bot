@@ -37,6 +37,7 @@ from src.application.unified_agent import (
     RAG_TOKEN,
     SAFE_CLARIFY_MESSAGE,
     AgentDecision,
+    RecepcionSimpleAgent,
     SpecialistAgent,
     SupervisorAgent,
 )
@@ -47,7 +48,7 @@ from src.infrastructure.logging.tool_call_logger import ToolCallLogger
 from src.infrastructure.repositories.conversation_state_repo import ConversationState, ConversationStateRepo
 from src.infrastructure.repositories.postgres_user_repo import PostgresUserRepo
 from src.infrastructure.repositories.report_repository import ReportRepository
-from src.infrastructure.repositories import instrucciones_repository
+from src.infrastructure.repositories import clientes_whatsapp_repo, instrucciones_repository
 from src.infrastructure.repositories.unanswered_question_repository import UnansweredQuestionRepository
 
 
@@ -107,6 +108,7 @@ class AgentPipeline:
 
     def __init__(self):
         self.supervisor = SupervisorAgent()
+        self.recepcion_simple = RecepcionSimpleAgent()
         self.specialists = {area: SpecialistAgent(area) for area in SPECIALIST_AREAS}
         self.rag = RagService()
         self.graph = self._build_graph()
@@ -119,6 +121,18 @@ class AgentPipeline:
         user_name: str = "Desconocido",
     ) -> TurnResult:
         channel_value = channel.value if isinstance(channel, Channel) else channel
+        if clientes_whatsapp_repo.es_recepcion_simple():
+            estado = ConversationStateRepo.get(channel_value, user_id)
+            decision = self.recepcion_simple.decide(text, estado, client_id=user_id, canal=channel_value)
+            historial = self._append_history(
+                estado.conversation_history, text, decision.messages, "agent_reply", agent=SUPERVISOR_ROLE,
+            )
+            ConversationStateRepo.set(channel_value, user_id, ConversationState(
+                flow=AGENT_FLOW, user_name=user_name if user_name != "Desconocido" else estado.user_name,
+                last_messages=decision.messages, conversation_history=historial,
+            ))
+            return TurnResult(replies=decision.messages)
+
         result = self.graph.invoke({
             "channel": channel_value,
             "user_id": user_id,

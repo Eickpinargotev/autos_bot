@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block titulo %}Cuenta creada{% endblock %}
+{% block contenido %}
+<section class="panel">
+  <h1>Cuenta creada para {{ negocio.nombre }}</h1>
+  <p>Usuario <strong>{{ cuenta_nueva }}</strong></p>
+  <p>Contraseña provisional <code>{{ password_provisional }}</code></p>
+  <p>Guarda la contraseña antes de salir. La persona deberá cambiarla al entrar por primera vez.</p>
+  <a class="boton" href="/admin/negocios/{{ negocio.id }}">Volver al proyecto</a>
+</section>
+{% endblock %}

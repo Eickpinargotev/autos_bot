@@ -408,8 +408,11 @@ def sembrar_catalogos_faltantes(proyecto_id: int | None = None) -> int:
     if not ruta:
         return 0
     datos = json.loads(ruta.read_text(encoding="utf-8"))
-    proyectos = ([{"id": int(proyecto_id)}] if proyecto_id else
-                 pool.consultar("SELECT id FROM clientes_whatsapp ORDER BY id"))
+    sql = "SELECT id FROM clientes_whatsapp WHERE modo_atencion = 'especialistas'"
+    proyectos = (
+        pool.consultar(sql + " AND id = %s", (int(proyecto_id),)) if proyecto_id is not None
+        else pool.consultar(sql + " ORDER BY id")
+    )
     asignaciones_por_id: dict[str, list[str]] = {}
     for agente, ids in ASIGNACIONES_INICIALES.items():
         for fid in ids:
