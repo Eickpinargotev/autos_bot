@@ -150,6 +150,9 @@ def test_la_pagina_muestra_una_tarjeta_y_modales_por_agente(sesion_cliente):
     assert html.index('data-abre="editar-supervisor"') < html.index('class="ramas-agentes"')
     assert 'aria-label="Editar Alquiler"' in html
     assert 'action="/agente/subagentes/alquiler" class="estado-subagente"' in html
+    assert 'data-abre="datos-alquiler"' in html
+    assert 'data-abre="datos-supervisor"' not in html
+    assert "Edita el playbook completo" not in html
     assert 'data-carga="/agente/prompts/supervisor/historial"' in html
     assert "Recordatorios automáticos activos" in html
     assert 'name="maximo_recordatorios"' in html
@@ -159,6 +162,24 @@ def test_la_pagina_muestra_una_tarjeta_y_modales_por_agente(sesion_cliente):
     historial = sesion_cliente.get("/agente/prompts/supervisor/historial").text
     assert "Historial: Orquestador" in historial
     assert "Rollback" in historial
+
+
+def test_el_estado_del_subagente_se_refleja_en_el_editor(sesion_cliente):
+    csrf = token_csrf(sesion_cliente)
+    for accion, activo, etiqueta in (
+        ("desactivar", "false", "Desactivado"),
+        ("activar", "true", "Publicado"),
+    ):
+        respuesta = sesion_cliente.post(
+            "/agente/subagentes/alquiler",
+            data={"csrf": csrf, "accion": accion},
+        )
+        assert respuesta.status_code == 200
+        assert respuesta.url.params["abierto"] == "alquiler"
+        editor = respuesta.text.split('id="editar-alquiler"', 1)[1].split("</dialog>", 1)[0]
+        assert "data-abrir-al-cargar" in editor
+        assert f'data-activo="{activo}"' in editor
+        assert etiqueta in editor
 
 
 def test_las_rutas_guardan_prompt_y_configuracion(sesion_cliente):

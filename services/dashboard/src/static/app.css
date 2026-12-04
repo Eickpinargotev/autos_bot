@@ -955,7 +955,24 @@ button.nodo-agente:hover { background: var(--elevado); border-color: var(--linea
   outline-offset: 2px;
 }
 .mapa-agentes-vacio { max-width: var(--nodo-agente-ancho); text-align: center; margin: 16px 0 0; padding: 2px 5px; background: var(--panel); }
-.estado-subagente { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 16px; }
+.identidad-prompt { min-width: 0; overflow-wrap: anywhere; }
+.titulo-prompt, .barra-prompt { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.titulo-prompt .icono-accion { flex: 0 0 auto; }
+.acciones-dialogo-prompt { display: flex; align-items: center; gap: 4px; margin-left: auto; flex-shrink: 0; }
+button.estado-subagente-boton {
+  color: var(--color-estado-agente);
+  background: color-mix(in srgb, var(--color-estado-agente) 12%, var(--panel));
+  border-color: color-mix(in srgb, var(--color-estado-agente) 40%, var(--borde));
+  border-radius: 999px;
+  font-weight: 600;
+}
+.estado-subagente-boton[data-activo="true"] { --color-estado-agente: var(--ok); }
+.estado-subagente-boton[data-activo="false"] { --color-estado-agente: var(--error); }
+button.estado-subagente-boton:hover { background: color-mix(in srgb, var(--color-estado-agente) 22%, var(--panel)); }
+dialog.flotante.dialogo-datos-subagente { width: min(460px, calc(100vw - 32px)); }
+.dialogo-datos-subagente input, .dialogo-datos-subagente textarea { width: 100%; }
+.barra-prompt { justify-content: space-between; }
+.barra-prompt label { margin: 0; }
 
 .boton-con-icono { display: inline-flex; align-items: center; gap: 7px; }
 .codigo-dialogo { margin: 5px 0 0; font-size: 12px; }
@@ -1453,6 +1470,9 @@ body:has(.conversaciones-main) { overflow: hidden; }
     border-radius: 0;
   }
 
+  dialog.flotante.dialogo-prompt { width: 100vw; max-height: 100dvh; }
+  dialog.flotante.dialogo-prompt .cuerpo { max-height: calc(100dvh - 88px); }
+  dialog.flotante.dialogo-datos-subagente { height: auto; margin: auto; border-radius: var(--radio); }
   dialog.flotante .cuerpo { max-height: calc(100dvh - 62px); }
 
   /* La cabecera de la ventana se queda a la vista: es donde está la ✕, y en un

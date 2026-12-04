@@ -249,6 +249,7 @@ def instrucciones_del_agente(request: Request, usuario=Depends(security.requiere
         prompts={tipo: {"activa": prompts[tipo], "meta": meta} for tipo, meta in metadatos.items()},
         tipos=metadatos, agentes=agentes, rag_habilitado=proyecto.get("rag_habilitado", False),
         config_recordatorios=config_recordatorios, limite=instrucciones.LIMITE,
+        abierto=request.query_params.get("abierto"),
     )
 
 
@@ -288,7 +289,9 @@ def configurar_subagente(
             raise ValueError("Acción no válida.")
     except ValueError as exc:
         return RedirectResponse(f"/agente/instrucciones?error={quote(str(exc))}", status_code=303)
-    return RedirectResponse("/agente/instrucciones?aviso=Subagente+actualizado", status_code=303)
+    return RedirectResponse(
+        f"/agente/instrucciones?abierto={quote(tipo)}&aviso=Subagente+actualizado", status_code=303
+    )
 
 
 @router.post("/agente/rag/configuracion")
