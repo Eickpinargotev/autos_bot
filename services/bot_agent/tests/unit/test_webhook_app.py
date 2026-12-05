@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from fastapi import HTTPException
+from fastapi.testclient import TestClient
 
 
 os.environ.setdefault("TELEGRAM_BOT_TOKEN", "test-token")
@@ -399,7 +400,7 @@ class WebhookPorClienteTests(unittest.TestCase):
             "data": {
                 "messages": {
                     "key": {"remoteJid": "50688888888@s.whatsapp.net", "id": "X1"},
-                    "message": {"conversation": "hola"},
+                    "message": {"conversation": "tareas"},
                 }
             },
         }
@@ -410,11 +411,15 @@ class WebhookPorClienteTests(unittest.TestCase):
         ) as registrar_mock, patch(
             "src.infrastructure.webhooks.app.MessageHandler.handle_incoming_message"
         ) as handler_mock:
-            resultado = asyncio.run(webhook_app.wasender_webhook_cliente("token-bueno", evento))
+            with TestClient(webhook_app.app) as cliente_http:
+                respuesta = cliente_http.post("/webhooks/wasender/token-bueno", json=evento)
 
-        self.assertEqual(resultado["status"], "ok")
+        self.assertEqual(respuesta.status_code, 200)
+        self.assertEqual(respuesta.json(), {"status": "ok"})
         registrar_mock.assert_called_once_with(7, "messages.received")
         handler_mock.assert_called_once()
+        self.assertEqual(handler_mock.call_args.kwargs["content"], "tareas")
+        self.assertEqual(handler_mock.call_args.kwargs["proyecto_id"], 7)
 
 
 class RagSyncEndpointTests(unittest.TestCase):
