@@ -7,4 +7,4 @@ pytest
 # varios flujos usan como garantía —el reporte que se crea UNA sola vez, el
 # candado por conversación, el debounce—. Con un MagicMock todo devuelve algo
 # truthy y esas garantías se prueban solas, sin probar nada.
-fakeredis
+fakeredis[lua]

@@ -24,6 +24,9 @@ Detalles que importan:
 from typing import Any
 
 from src.db import pool
+from src.services import conversation_audit
+
+MOTIVO_ANTI_BOT = "Protección contra bucles automáticos"
 
 _SELECT = """
     SELECT b.user_id,
@@ -108,4 +111,16 @@ def desbloquear(canal: str, client_id: str) -> int:
     return pool.ejecutar(
         "DELETE FROM users_blocked WHERE user_id = ANY(%s)",
         ([f"{canal}:{client_id}", client_id],),
+    )
+
+
+def reanudar_tras_proteccion(proyecto_id: int, canal: str, client_id: str) -> int:
+    """Levanta exclusivamente la pausa automática del chat del proyecto."""
+    return pool.ejecutar(
+        """
+        WITH contexto AS MATERIALIZED (SELECT set_config('app.conversation_audit', %s, true))
+        DELETE FROM users_blocked USING contexto
+        WHERE proyecto_id = %s AND user_id = %s AND reason = %s
+        """,
+        (conversation_audit.sql_context(), int(proyecto_id), f"{canal}:{client_id}", MOTIVO_ANTI_BOT),
     )

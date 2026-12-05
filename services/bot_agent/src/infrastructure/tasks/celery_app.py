@@ -53,6 +53,7 @@ from src.infrastructure.evals.conversation_shots import (
     ConversationShotRepository,
     ShotTraceCollector,
 )
+from src.application import anti_bot
 from src.application.agent_pipeline import run_agent_turn
 
 class TareaDeProyecto(Task):
@@ -199,7 +200,8 @@ def _process_buffered_messages_locked(channel_value: Channel, user_id: str, user
     # otro mensaje del mismo cliente generó un reporte mientras este esperaba
     # el debounce). No basta con comprobarla en el webhook: una tarea vieja no
     # debe hacer hablar al agente después del handoff.
-    if PostgresUserRepo().is_blocked(user_id, channel=channel_value):
+    repo = PostgresUserRepo()
+    if repo.is_blocked(user_id, channel=channel_value):
         audit.record(user_id, channel_value, "decision_blocked")
         BufferService.get_and_clear_buffer(user_id, channel_value)
         return
@@ -215,6 +217,11 @@ def _process_buffered_messages_locked(channel_value: Channel, user_id: str, user
         text = drained
     if not text.strip():
         return # Buffer was empty or cleared by a command
+
+    motivo = anti_bot.evaluar(channel_value, user_id, "consultar")
+    if motivo:
+        anti_bot.pausar(channel_value, user_id, user_name, motivo)
+        return
 
     ReminderService.cancel(channel_value, user_id)
     state_before = ConversationStateRepo.get(channel_value, user_id)
@@ -233,13 +240,26 @@ def _process_buffered_messages_locked(channel_value: Channel, user_id: str, user
         trace_events=shot_collector.events,
     )
 
-    if result.replies:
+    enviado = False
+    motivo = ""
+    try:
         for indice, msg in enumerate(result.replies):
             if indice:
                 time.sleep(instrucciones_repository.intervalo_entre_mensajes())
-            ChannelSenderRegistry.send(
+            if anti_bot.en_pausa(repo, channel_value, user_id):
+                return
+            entrega = ChannelSenderRegistry.send(
                 channel_value, user_id, msg, prioridad=PrioridadSalida.INTERACTIVA
             )
+            if entrega is not False:
+                accion = "parte" if enviado else "respuesta"
+                motivo = anti_bot.evaluar(channel_value, user_id, accion) or motivo
+                enviado = True
+    finally:
+        if motivo:
+            anti_bot.pausar(channel_value, user_id, user_name, motivo)
+    if motivo:
+        return
 
     if result.reminder:
         schedule_smart_reminder_for_result(channel_value, user_id, result.reminder)
@@ -419,6 +439,10 @@ def send_ad_reminder(
         )
         return
 
+    if anti_bot.en_pausa(PostgresUserRepo(), channel, user_id):
+        _liberar_drenaje_seguro(channel, turno)
+        return
+
     try:
         ChannelSenderRegistry.send(
             channel, user_id, message, prioridad=PrioridadSalida.RECORDATORIO
@@ -489,6 +513,10 @@ def send_keyword_reminder(
             turno.espera_segundos,
             motivo="drenaje_nocturno",
         )
+        return
+
+    if anti_bot.en_pausa(PostgresUserRepo(), channel, user_id):
+        _liberar_drenaje_seguro(channel, turno)
         return
 
     try:

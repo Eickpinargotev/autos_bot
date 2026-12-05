@@ -135,7 +135,7 @@ class ChannelSenderRegistry:
             _observed_send(channel, user_id, "text", lambda: sender.send_message_sync(user_id, text))
             if log_conversation:
                 ConversationLogRepository.log_outbound(client_id=user_id, canal=channel, text=text)
-            return
+            return True
 
         # El texto acompaña a la PRIMERA media como pie; el resto va sin pie para
         # no repetirlo en cada archivo.
@@ -160,10 +160,11 @@ class ChannelSenderRegistry:
             _observed_send(channel, user_id, "text", lambda: sender.send_message_sync(user_id, parsed.clean_text))
             if log_conversation:
                 ConversationLogRepository.log_outbound(client_id=user_id, canal=channel, text=parsed.clean_text)
-            return
+            return True
 
         if enviado_algo and log_conversation:
             ConversationLogRepository.log_outbound(client_id=user_id, canal=channel, text=text)
+        return enviado_algo
 
     @classmethod
     def _enviar_imagen(cls, sender: ChannelSender, user_id: str, image_id: str, caption: str) -> bool:

@@ -58,6 +58,7 @@ _MODULOS_CON_POSTGRES = (
 # nombre queda copiado en CADA módulo al importarlo, así que sustituirlo solo en
 # `buffer_service` no sirve: el que ya lo importó sigue con el cliente real.
 _MODULOS_CON_REDIS = (
+    "src.application.anti_bot",
     "src.application.buffer_service",
     "src.application.seguimiento_service",
     "src.application.reminder_service",

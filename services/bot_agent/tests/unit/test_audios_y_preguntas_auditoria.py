@@ -5,20 +5,22 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from src.application import anti_bot, human_intervention
 from src.application.conversation_orchestrator import ConversationOrchestrator
 from src.domain.entities import Channel, InboundMessage, MessageType
 from src.infrastructure.repositories import conversation_audit_repository as audit
 from src.infrastructure.repositories.unanswered_question_repository import UnansweredQuestionRepository
 
 
-@pytest.mark.parametrize("bloqueo", ["permanente", "humano", "publicidad"])
+@pytest.mark.parametrize("bloqueo", ["permanente", "humano", "publicidad", "anti_bot"])
 def test_audio_bloqueado_siempre_se_registra_sin_transcribir_ni_responder(bloqueo):
     mensaje = InboundMessage(
         channel=Channel.WHATSAPP, user_id="50612345678", user_name="Jeniffer",
         message_type=MessageType.AUDIO, message_id="audio-123", raw_payload={"data": {}},
     )
     repo = MagicMock()
-    repo.is_blocked_for_reason.return_value = bloqueo == "humano"
+    motivos = {"humano": human_intervention.MOTIVO_PAUSA_IA, "anti_bot": anti_bot.MOTIVO_PAUSA}
+    repo.is_blocked_for_reason.side_effect = lambda _, reason, **kw: reason == motivos.get(bloqueo)
     repo.is_blocked.return_value = bloqueo == "publicidad"
     base = "src.application.conversation_orchestrator"
     with patch(

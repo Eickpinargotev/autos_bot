@@ -1,10 +1,12 @@
-from src.infrastructure.repositories import conversation_audit_repository as audit
 import re
+from datetime import datetime, timezone
+
+from src.infrastructure.repositories import conversation_audit_repository as audit
 
 from src.application import seguimiento_service
 from src.application.buffer_service import BufferService, redis_client, scoped_key
 from src.application.message_catalog import mensajes_del_negocio, mensajes_db
-from src.application import human_intervention
+from src.application import anti_bot, human_intervention
 from src.application.runtime_context import (
     AD_REPORT_TEXT,
     MEDIA_REPORT_CONTEXT,
@@ -106,7 +108,7 @@ class ConversationOrchestrator:
 
     def handle(self, message: InboundMessage) -> list[OrchestratorAction]:
         correlation = message.message_id or audit.context().get("correlation_id") or audit.new_correlation()
-        from datetime import datetime, timezone
+        recibido = datetime.now(timezone.utc)
         raw = (message.raw_payload or {}).get("data", {}).get("messages", {})
         sent_at = raw.get("messageTimestamp") if isinstance(raw, dict) else None
         try:
@@ -120,9 +122,9 @@ class ConversationOrchestrator:
                 metadata={"message_type": message.message_type.value, "provider_sent_at": sent_at, "status": message.event_type},
                 dedup_key=f"message:{message.message_id}" if message.message_id else None)
             with audit.scope(event_id=event, actor={"kind": "system"}):
-                return self._handle_audited(message)
+                return self._handle_audited(message, recibido)
 
-    def _handle_audited(self, message: InboundMessage) -> list[OrchestratorAction]:
+    def _handle_audited(self, message: InboundMessage, recibido: datetime) -> list[OrchestratorAction]:
         if message.from_me:
             self._branch(message, "human_intervention")
             return self._handle_intervencion_humana(message)
@@ -152,6 +154,16 @@ class ConversationOrchestrator:
             return []
 
         repo = PostgresUserRepo()
+        if anti_bot.en_pausa(repo, message.channel, message.user_id):
+            self._branch(message, "temporary_block", {"source": "anti_bot"})
+            return []
+        if message.event_type == "message" and not es_borrado:
+            texto = (message.text or "") if message.message_type == MessageType.TEXT else ""
+            motivo = anti_bot.evaluar(message.channel, message.user_id, "entrada", texto, ahora=recibido)
+            if motivo:
+                self._branch(message, "temporary_block", {"source": "anti_bot"})
+                anti_bot.pausar(message.channel, message.user_id, message.user_name, motivo)
+                return []
 
         # Los textos resuelven primero las palabras clave. Incluso una pausa
         # iniciada porque escribió el dueño debe permitir esos disparadores;

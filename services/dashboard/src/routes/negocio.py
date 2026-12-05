@@ -501,6 +501,7 @@ def conversacion(
         canal=canal,
         bloqueo_permanente=bloqueos_permanentes.estado_de(proyecto["id"], canal, client_id),
         bloqueo_temporal=bloqueos_temporales.estado_de(proyecto["id"], canal, client_id),
+        motivo_anti_bot=bloqueos_temporales.MOTIVO_ANTI_BOT,
         mensajes=pagina["mensajes"],
         hay_mas=pagina["hay_mas"],
         cursor=pagina["cursor"],
@@ -609,6 +610,24 @@ def desbloquear_desde_conversacion(
     if request.headers.get("X-Fragmento") == "1":
         return JSONResponse({"ok": True})
     return RedirectResponse("/conversaciones?aviso=Número+habilitado", status_code=303)
+
+
+@router.post("/conversaciones/{canal}/{client_id}/reanudar-ia")
+@conversation_audit.actor_from_request
+def reanudar_ia(
+    request: Request,
+    canal: str,
+    client_id: str,
+    csrf: str = Form(""),
+    usuario=Depends(security.requiere_negocio),
+):
+    security.verificar_csrf(request, csrf)
+    proyecto = _proyecto_del_usuario(usuario)
+    if not bloqueos_temporales.reanudar_tras_proteccion(proyecto["id"], canal, client_id):
+        raise HTTPException(status_code=404, detail="No hay una pausa por protección automática en este chat")
+    if request.headers.get("X-Fragmento") == "1":
+        return JSONResponse({"ok": True})
+    return RedirectResponse("/conversaciones?aviso=Pausa+de+IA+levantada", status_code=303)
 
 
 @router.post("/conversaciones/{canal}/{client_id}/eliminar")

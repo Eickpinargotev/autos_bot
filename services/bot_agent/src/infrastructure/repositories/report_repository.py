@@ -6,6 +6,8 @@ y el dashboard lo formatea al mostrarlo.
 
 from src.infrastructure.repositories.postgres_conn import ejecutar
 from src.application.project_context import proyecto_actual
+from src.infrastructure.repositories import conversation_audit_repository as audit
+from src.infrastructure.repositories.postgres_user_repo import subject_id
 
 # Plazos de los reportes revisados y pendientes. Deben coincidir con los del
 # dashboard, que es quien muestra sus fechas de caducidad.
@@ -16,18 +18,37 @@ REPORTES_PENDIENTES_RETENCION_DIAS = 2
 class ReportRepository:
     @staticmethod
     def create_report(
-        nombre: str, numero: str, problema: str, link_whatsapp: str, canal: str
+        nombre: str, numero: str, problema: str, link_whatsapp: str, canal: str,
+        *, pause_reason: str = "",
     ):
         proyecto_id = proyecto_actual()
         if not proyecto_id:
             return False, "mensaje sin proyecto"
+        # Si el reporte exige una pausa, ambos efectos se confirman juntos.
+        # Una pausa ya registrada impide que dos eventos creen el mismo reporte.
+        pausa_sql = ""
+        pausa_params = ()
+        origen = ""
+        if pause_reason:
+            pausa_sql = """
+                contexto AS MATERIALIZED (
+                    SELECT set_config('app.conversation_audit', %s, true)
+                ), pausa AS (
+                    INSERT INTO users_blocked (proyecto_id, user_id, reason)
+                    SELECT %s, %s, %s FROM contexto
+                    ON CONFLICT (proyecto_id, user_id) DO NOTHING
+                    RETURNING user_id
+                ),
+            """
+            pausa_params = (audit.sql_context(), proyecto_id, subject_id(canal, numero), pause_reason)
+            origen = "FROM pausa"
         try:
-            ejecutar(
-                """
-                WITH nuevo AS (
+            insertadas = ejecutar(
+                f"""
+                WITH {pausa_sql}nuevo AS (
                     INSERT INTO reportes
                         (proyecto_id, nombre, numero, problema, link_whatsapp)
-                    VALUES (%s, %s, %s, %s, %s)
+                    SELECT %s, %s, %s, %s, %s {origen}
                     RETURNING id
                 )
                 INSERT INTO conversation_messages (
@@ -40,12 +61,12 @@ class ReportRepository:
                 FROM nuevo
                 """,
                 (
-                    proyecto_id, nombre or "", str(numero or ""), problema or "",
+                    *pausa_params, proyecto_id, nombre or "", str(numero or ""), problema or "",
                     link_whatsapp or "", proyecto_id, str(numero or ""), str(canal or ""),
                     problema or "",
                 ),
             )
-            return True, {}
+            return bool(insertadas) if pause_reason else True, {}
         except Exception as e:
             print(f"Error guardando reporte en Postgres: {e}")
             return False, str(e)

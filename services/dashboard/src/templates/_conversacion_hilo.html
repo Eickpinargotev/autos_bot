@@ -17,6 +17,13 @@
           IA pausada{% if bloqueo_temporal.expires_at %} hasta {{ bloqueo_temporal.expires_at | fecha }}{% else %} sin fecha{% endif %}
           {% if bloqueo_temporal.reason %} · {{ bloqueo_temporal.reason | truncate(55) }}{% endif %}
         </span>
+        {% if bloqueo_temporal.reason == motivo_anti_bot and not bloqueo_permanente %}
+        <form method="post" action="/conversaciones/{{ canal }}/{{ client_id }}/reanudar-ia"
+              data-conv-accion="bloqueo">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <button class="mini">Reanudar IA</button>
+        </form>
+        {% endif %}
         {% endif %}
         {% if bloqueo_permanente %}
         <span class="pastilla alerta">IA bloqueada</span>

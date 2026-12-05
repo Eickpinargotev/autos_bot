@@ -7,6 +7,9 @@ from src.infrastructure.repositories import bloqueos_permanentes_repository
 from src.infrastructure.repositories.postgres_conn import _SharedConnection, run_query
 
 
+MOTIVO_PAUSA_ANTI_BOT = "Protección contra bucles automáticos"
+
+
 def subject_id(channel: Channel | str, user_id: str) -> str:
     channel_value = channel.value if isinstance(channel, Channel) else channel
     return f"{channel_value}:{user_id}"
@@ -32,8 +35,9 @@ class PostgresUserRepo:
                 cur.execute(
                     "WITH audit_context AS MATERIALIZED (SELECT set_config('app.conversation_audit', %s, true)) "
                     "INSERT INTO users_blocked (proyecto_id, user_id, reason, expires_at) SELECT %s, %s, %s, %s FROM audit_context "
-                    "ON CONFLICT (proyecto_id, user_id) DO UPDATE SET reason = EXCLUDED.reason, expires_at = EXCLUDED.expires_at",
-                    (audit.sql_context(), proyecto_id, blocked_id, reason, expires_at),
+                    "ON CONFLICT (proyecto_id, user_id) DO UPDATE SET reason = EXCLUDED.reason, expires_at = EXCLUDED.expires_at "
+                    "WHERE users_blocked.reason IS DISTINCT FROM %s",
+                    (audit.sql_context(), proyecto_id, blocked_id, reason, expires_at, MOTIVO_PAUSA_ANTI_BOT),
                 )
 
         run_query(op)
