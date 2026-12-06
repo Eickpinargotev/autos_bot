@@ -18,8 +18,15 @@ from src.core.config import settings
 from src.core.modelos import kwargs_de_auxiliar
 from src.core.prompts import EXTRACT_AD_INFO_PROMPT
 from src.domain.entities import Channel
-from src.application.runtime_context import clear_user_runtime_context, register_ad_context
+from src.application.runtime_context import (
+    clear_user_runtime_context,
+    iniciar_publicidad_conversacional,
+    register_ad_context,
+    set_ad_reminder_stage,
+)
 from src.infrastructure.repositories import clientes_whatsapp_repo, plantillas_repository
+from src.infrastructure.channels.outbound_coordinator import turno_de_salida
+from src.application.reminder_service import ReminderService
 from src.infrastructure.repositories.postgres_user_repo import PostgresUserRepo
 from src.infrastructure.tasks.celery_app import send_delayed_message_sequence, schedule_ad_programmed_messages
 from src.infrastructure.logging.tool_call_logger import ToolCallLogger
@@ -50,6 +57,10 @@ class PublicidadService:
         if clientes_whatsapp_repo.es_recepcion_simple():
             return False
         channel_value = channel.value if isinstance(channel, Channel) else channel
+        modo = clientes_whatsapp_repo.modo_publicidad(channel_value)
+        if modo == "desactivada":
+            return False
+        conversacional = modo == "conversacional"
         clave = PublicidadService._log_record(
             user_id,
             channel_value,
@@ -75,8 +86,18 @@ class PublicidadService:
             return False
 
         repo = PostgresUserRepo()
-        repo.block_user(user_id, reason="Flujo de publicidad", channel=channel_value)
-        register_ad_context(channel_value, user_id)
+        campana = None
+        if conversacional:
+            with turno_de_salida(channel_value):
+                if repo.is_blocked(user_id, channel=channel_value):
+                    return False
+                campana = iniciar_publicidad_conversacional(channel_value, user_id, clave, messages_to_send)
+                if not campana:
+                    return False
+            ReminderService.cancel(channel_value, user_id)
+        else:
+            repo.block_user(user_id, reason="Flujo de publicidad", channel=channel_value)
+            register_ad_context(channel_value, user_id)
 
         # 1. Enviar los mensajes de invitacion con delay de 4-6 seg
         PublicidadService._log_record(
@@ -84,7 +105,9 @@ class PublicidadService:
             channel_value,
             "celery.send_delayed_message_sequence",
             {"message_count": len(messages_to_send)},
-            lambda: send_delayed_message_sequence.apply_async((channel_value, user_id, messages_to_send)),
+            lambda: send_delayed_message_sequence.apply_async(
+                (channel_value, user_id, messages_to_send), kwargs={"campana": campana} if campana else None
+            ),
             lambda task: {"scheduled": True, "task_id": getattr(task, "id", "")},
             lambda task: "Secuencia de publicidad programada",
         )
@@ -100,9 +123,12 @@ class PublicidadService:
                 numero=user_id,
                 problema="no se programó mensajes de publicidad porque faltan campos",
                 link_whatsapp=f"https://wa.me/{user_id}",
-                canal=channel_value.value,
+                canal=channel_value,
             )
                 
+            if conversacional:
+                set_ad_reminder_stage(channel_value, user_id, 3)
+                return True
             repo.block_user(user_id, reason=f"Falta el enlace del grupo en el mensaje «{clave}»", channel=channel_value)
             clear_user_runtime_context(channel_value, user_id, cancel_scheduled=True, clear_reports=False)
             return True
@@ -155,7 +181,16 @@ class PublicidadService:
             )
             
             if not dia or not valor or not hora or dia == "null" or valor == "null" or hora == "null":
-                # Faltan datos -> Bloquear y reportar
+                if conversacional:
+                    from src.infrastructure.repositories.report_repository import ReportRepository
+                    ReportRepository.create_report(
+                        nombre=user_name, numero=user_id,
+                        problema=f"Faltan datos para programar los recordatorios de «{clave}»",
+                        link_whatsapp=f"https://wa.me/{user_id}", canal=channel_value,
+                    )
+                    set_ad_reminder_stage(channel_value, user_id, 3)
+                    return True
+                # La modalidad clásica conserva su tratamiento.
                 repo.block_user(user_id, reason="Falta informacion para programar publicidad. Datos extraidos: " + str(extracted), channel=channel_value)
                 clear_user_runtime_context(channel_value, user_id, cancel_scheduled=True, clear_reports=False)
                 return True
@@ -166,7 +201,10 @@ class PublicidadService:
                 channel_value,
                 "celery.schedule_ad_programmed_messages",
                 {"dia": dia, "valor": valor, "hora": hora, "has_link": True},
-                lambda: schedule_ad_programmed_messages.apply_async((channel_value, user_id, dia, valor, hora, enlace_whatsapp)),
+                lambda: schedule_ad_programmed_messages.apply_async(
+                    (channel_value, user_id, dia, valor, hora, enlace_whatsapp),
+                    kwargs={"campana": campana} if campana else None,
+                ),
                 lambda task: {"scheduled": True, "task_id": getattr(task, "id", "")},
                 lambda task: "Recordatorios de publicidad programados",
             )
@@ -188,6 +226,8 @@ class PublicidadService:
                 input_data={"message": primer_mensaje},
                 error=e,
             )
+            if conversacional:
+                set_ad_reminder_stage(channel_value, user_id, 3)
             print(f"Error en extracción LLM: {e}")
             return True
 

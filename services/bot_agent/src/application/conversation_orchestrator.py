@@ -12,6 +12,8 @@ from src.application.runtime_context import (
     MEDIA_REPORT_CONTEXT,
     WELCOME_REPORT_CONTEXT,
     clear_user_runtime_context,
+    cerrar_publicidad_por_ingreso,
+    publicidad_ya_atendida,
     consume_ad_report,
     consume_keyword_report,
     consume_welcome_context,
@@ -26,7 +28,9 @@ from src.infrastructure.repositories.report_repository import ReportRepository
 from src.infrastructure.repositories.conversation_log_repository import ConversationLogRepository
 from src.infrastructure.repositories.keyword_registry_repository import KeywordRegistryRepository
 from src.infrastructure.repositories import clientes_whatsapp_repo, palabras_clave_repository
+from src.infrastructure.channels.outbound_coordinator import turno_de_salida
 from src.infrastructure.tasks.celery_app import (
+    cancel_ad_reminder_stage,
     cancel_scheduled_tasks,
     process_buffered_messages,
     schedule_keyword_programmed_messages,
@@ -287,8 +291,9 @@ class ConversationOrchestrator:
             clear_user_runtime_context(message.channel, message.user_id, cancel_scheduled=True, clear_reports=True)
             return [self._send(message, "Usuario bloqueado.")]
 
+        modo = "desactivada" if simple else clientes_whatsapp_repo.modo_publicidad(message.channel.value)
         match_grupo = re.search(r'grupo\["(.*?)"\]', text, re.IGNORECASE)
-        if match_grupo and not simple:
+        if modo != "desactivada" and match_grupo:
             if not has_ad_context(message.channel, message.user_id):
                 return []
             return self._handle_group_join(message)
@@ -303,11 +308,13 @@ class ConversationOrchestrator:
         # `externalAdReply.body`, traducida por Wasender a este campo separado.
         # Solo se dispara si coincide con una CLAVE que ya existe en Mensajes:
         # nunca se ejecuta una instrucción arbitraria incluida en el anuncio.
-        if message.advertisement_text and not simple:
+        if modo != "desactivada" and message.advertisement_text:
             from src.application.publicidad_service import PublicidadService
 
             clave_publicidad = PublicidadService._buscar_clave(message.advertisement_text)
-            if clave_publicidad:
+            if clave_publicidad and not (
+                modo == "conversacional" and publicidad_ya_atendida(message.channel, message.user_id)
+            ):
                 self._branch(
                     message,
                     "advertising",
@@ -319,7 +326,10 @@ class ConversationOrchestrator:
                 return []
 
         match_add = re.search(r'add\["(.*?)"\]', text, re.IGNORECASE)
-        if match_add and not simple:
+        if modo == "conversacional" and match_add and publicidad_ya_atendida(message.channel, message.user_id):
+            return []
+
+        if modo != "desactivada" and match_add:
             self._branch(message, "advertising", {"city": match_add.group(1)})
             from src.application.publicidad_service import PublicidadService
             PublicidadService.handle_publicidad_entry(message.user_id, match_add.group(1), message.user_name, message.channel)
@@ -328,7 +338,7 @@ class ConversationOrchestrator:
         scheduled_key = scoped_key("scheduled_tasks", message.channel, message.user_id)
         is_in_ad_flow = redis_client.exists(scheduled_key)
 
-        if is_in_ad_flow and not simple:
+        if modo == "clasica" and is_in_ad_flow:
             self._branch(message, "advertising_wait")
             return []
 
@@ -446,16 +456,26 @@ class ConversationOrchestrator:
     def _handle_group_join(self, message: InboundMessage) -> list[OrchestratorAction]:
         if clientes_whatsapp_repo.es_recepcion_simple():
             return []
-        tenia_publicidad = has_ad_context(message.channel, message.user_id)
-        cancel_scheduled_tasks(message.channel.value, message.user_id)
-        repo = PostgresUserRepo()
-        repo.block_user(message.user_id, reason="Ingreso a grupo", days=12, channel=message.channel)
-        BufferService.get_and_clear_buffer(message.user_id, message.channel)
-
-        # El ingreso se detecta y bloquea aunque la publicidad se hubiera
-        # limpiado o caducado. La bienvenida solo pertenece al flujo de anuncio.
-        if not tenia_publicidad:
+        modo = clientes_whatsapp_repo.modo_publicidad(message.channel.value)
+        if modo == "desactivada":
             return []
+        repo = PostgresUserRepo()
+        if modo == "conversacional":
+            with turno_de_salida(message.channel):
+                if not cerrar_publicidad_por_ingreso(message.channel, message.user_id):
+                    return []
+                bloqueado = repo.is_blocked(message.user_id, channel=message.channel)
+            for stage in (1, 2, 3):
+                cancel_ad_reminder_stage(message.channel.value, message.user_id, stage, terminate=False)
+            if bloqueado:
+                return []
+        else:
+            tenia_publicidad = has_ad_context(message.channel, message.user_id)
+            cancel_scheduled_tasks(message.channel.value, message.user_id)
+            repo.block_user(message.user_id, reason="Ingreso a grupo", days=12, channel=message.channel)
+            BufferService.get_and_clear_buffer(message.user_id, message.channel)
+            if not tenia_publicidad:
+                return []
 
         welcome_msgs = mensajes_del_negocio("WELCOME", "W")
         # Bienvenida al grupo: la dispara el evento de ingreso, sin pasar por el
@@ -463,7 +483,8 @@ class ConversationOrchestrator:
         if not welcome_msgs:
             welcome_msgs = ["📲 Gracias por unirse a nuestro grupo del curso teórico!!!\n\nRecuerde:\n\n🎯 Por política de transparencia no cobramos nada antes del curso y pagas en efectivo hasta ese mismo día.\n\n🎯 Traer documento de identidad \n\n🎯 Traer material para tomar notas (Cuaderno y lapicero) \n\nPor favor presentarse unos 10 minutos antes para hacer la matrícula e iniciar de la mejor manera la obtención de su licencia.\n\nBendiciones"]
 
-        set_welcome_context(message.channel, message.user_id)
+        if modo == "clasica":
+            set_welcome_context(message.channel, message.user_id)
 
         seguimiento_service.registrar_uso_codigo(
             message.user_id, message.channel, origen="bienvenida", mensajes=len(welcome_msgs)
@@ -471,7 +492,8 @@ class ConversationOrchestrator:
         return [self._send(message, msg) for msg in welcome_msgs]
 
     def _handle_blocked_text(self, message: InboundMessage):
-        if consume_welcome_context(message.channel, message.user_id):
+        clasica = clientes_whatsapp_repo.modo_publicidad(message.channel.value) == "clasica"
+        if clasica and consume_welcome_context(message.channel, message.user_id):
             if mark_report_once(message.channel, message.user_id, WELCOME_REPORT_CONTEXT):
                 report_msg = mensajes_db.get("WELCOME", {}).get("W", {}).get("reporte", "Respondieron a mensaje de bienvenida al grupo")
                 ReportRepository.create_report(
@@ -483,7 +505,7 @@ class ConversationOrchestrator:
                 )
             return
 
-        if consume_ad_report(message.channel, message.user_id):
+        if clasica and consume_ad_report(message.channel, message.user_id):
             ReportRepository.create_report(
                 nombre=message.user_name,
                 numero=message.user_id,

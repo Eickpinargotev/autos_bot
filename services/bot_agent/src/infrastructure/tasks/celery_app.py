@@ -1,4 +1,5 @@
 from src.infrastructure.repositories import conversation_audit_repository as audit
+import math
 import time
 
 from celery import Celery, Task
@@ -24,6 +25,8 @@ from src.application.drenaje_recordatorios import (
 from src.application.runtime_context import (
     RUNTIME_TTL_SECONDS,
     ad_report_consumed,
+    campana_publicidad_vigente,
+    get_ad_reminder_stage,
     get_ad_task_id,
     has_ad_context,
     has_keyword_context,
@@ -261,7 +264,12 @@ def _process_buffered_messages_locked(channel_value: Channel, user_id: str, user
     if motivo:
         return
 
-    if result.reminder:
+    campana_en_seguimiento = (
+        clientes_whatsapp_repo.modo_publicidad(channel_value.value) == "conversacional"
+        and has_ad_context(channel_value, user_id)
+        and get_ad_reminder_stage(channel_value, user_id) < 3
+    )
+    if result.reminder and not campana_en_seguimiento:
         schedule_smart_reminder_for_result(channel_value, user_id, result.reminder)
 
 
@@ -388,16 +396,24 @@ def transcribir_nota_de_voz(channel: str, user_id: str, user_name: str, payload:
 
 
 @celery_app.task
-def send_delayed_message_sequence(channel: str, user_id: str, messages: list[str]):
-    if clientes_whatsapp_repo.es_recepcion_simple():
+def send_delayed_message_sequence(channel: str, user_id: str, messages: list[str], campana=None):
+    modo = clientes_whatsapp_repo.modo_publicidad(channel)
+    if clientes_whatsapp_repo.es_recepcion_simple() or modo == "desactivada":
         return
     intervalo = instrucciones_repository.intervalo_entre_mensajes()
     for indice, msg in enumerate(messages):
         if indice:
             time.sleep(intervalo)
-        ChannelSenderRegistry.send(
-            channel, user_id, msg, prioridad=PrioridadSalida.INTERACTIVA
-        )
+        verificar = {}
+        if campana or modo == "conversacional":
+            verificar["verificar"] = lambda: (
+                campana_publicidad_vigente(channel, user_id, campana)
+                and not PostgresUserRepo().is_blocked(user_id, channel=channel)
+            )
+        if ChannelSenderRegistry.send(
+            channel, user_id, msg, prioridad=PrioridadSalida.INTERACTIVA, **verificar
+        ) is False:
+            return
 
 @celery_app.task
 def send_single_message(channel: str, user_id: str, message: str):
@@ -410,23 +426,29 @@ def send_ad_reminder(
     message: str,
     stage: int,
     aplazado_por_silencio: bool | None = None,
+    campana=None,
 ):
-    if clientes_whatsapp_repo.es_recepcion_simple():
+    modo = clientes_whatsapp_repo.modo_publicidad(channel)
+    if clientes_whatsapp_repo.es_recepcion_simple() or modo == "desactivada":
         return
-    if not has_ad_context(channel, user_id):
+    conversacional = modo == "conversacional" or bool(campana)
+    vigente = (
+        campana_publicidad_vigente(channel, user_id, campana)
+        if conversacional else has_ad_context(channel, user_id)
+    )
+    if not vigente:
         audit.record(user_id, channel, "task_skipped", metadata={"status": "ad_context_missing"})
         return
-    # La revocación puede cruzarse con una tarea que ya despertó. La respuesta
-    # del cliente también se comprueba aquí para que nunca salgan las etapas
-    # intermedias; el tercer recordatorio se conserva por regla de publicidad.
-    if stage < 3 and ad_report_consumed(channel, user_id):
+    # En el flujo clásico, responder conserva solo el tercer recordatorio.
+    # En el conversacional, la actividad aplaza los recordatorios vigentes.
+    if not conversacional and stage < 3 and ad_report_consumed(channel, user_id):
         audit.record(user_id, channel, "task_skipped", metadata={"status": "ad_reply_already_received"})
         return
     espera = segundos_hasta_horario_permitido()
     if espera:
         _reagendar_ad(
             channel, user_id, message, stage, True, espera,
-            motivo="horario_silencioso",
+            campana=campana, motivo="horario_silencioso",
         )
         return
 
@@ -435,7 +457,7 @@ def send_ad_reminder(
         _reagendar_ad(
             channel, user_id, message, stage, aplazado_por_silencio,
             turno.espera_segundos,
-            motivo="drenaje_nocturno",
+            campana=campana, motivo="drenaje_nocturno",
         )
         return
 
@@ -443,30 +465,58 @@ def send_ad_reminder(
         _liberar_drenaje_seguro(channel, turno)
         return
 
-    try:
-        ChannelSenderRegistry.send(
-            channel, user_id, message, prioridad=PrioridadSalida.RECORDATORIO
+    def verificar():
+        if not campana_publicidad_vigente(channel, user_id, campana):
+            return False
+        if get_ad_reminder_stage(channel, user_id) >= stage:
+            return False
+        if PostgresUserRepo().is_blocked(user_id, channel=channel):
+            return False
+        if BufferService.has_pending(user_id, channel) or redis_client.exists(scoped_key("processing", channel, user_id)):
+            raise SalidaOcupada()
+        ultimo_envio = max(
+            float(redis_client.get(scoped_key("ultimo_envio_publicidad", channel, user_id)) or 0),
+            ConversationLogRepository.ultimo_envio(user_id, channel),
         )
+        restante = math.ceil(ultimo_envio + 1800 - time.time())
+        if restante > 0:
+            raise SalidaOcupada(restante)
+        return True
+
+    opciones = {}
+    if conversacional:
+        opciones = {
+            "verificar": verificar,
+            "confirmar": lambda: set_ad_reminder_stage(channel, user_id, stage),
+        }
+    try:
+        enviado = ChannelSenderRegistry.send(
+            channel, user_id, message, prioridad=PrioridadSalida.RECORDATORIO, **opciones
+        )
+        if enviado is False:
+            _liberar_drenaje_seguro(channel, turno)
+            return
     except SalidaOcupada as exc:
         _liberar_drenaje_seguro(channel, turno)
         _reagendar_ad(
             channel, user_id, message, stage, aplazado_por_silencio,
             exc.espera_segundos,
-            motivo="respuesta_interactiva_prioritaria",
+            campana=campana, motivo="respuesta_interactiva_prioritaria",
         )
         return
     except CoordinacionSalidaNoDisponible:
         _liberar_drenaje_seguro(channel, turno)
         _reagendar_ad(
             channel, user_id, message, stage, aplazado_por_silencio, 30,
-            motivo="coordinacion_no_disponible",
+            campana=campana, motivo="coordinacion_no_disponible",
         )
         return
     except Exception:
         _liberar_drenaje_seguro(channel, turno)
         raise
     _confirmar_drenaje_seguro(channel, turno)
-    set_ad_reminder_stage(channel, user_id, stage)
+    if not opciones:
+        set_ad_reminder_stage(channel, user_id, stage)
 
 @celery_app.task
 def send_keyword_reminder(
@@ -591,11 +641,14 @@ def _reagendar_ad(
     espera: int | float,
     *,
     motivo: str,
+    campana=None,
 ) -> None:
     audit.record(user_id, channel, "task_retry_requested", metadata={"status": motivo, "delay_seconds": espera})
+    if campana and not campana_publicidad_vigente(channel, user_id, campana):
+        return
     espera = max(1, int(espera))
     task = send_ad_reminder.apply_async(
-        (channel, user_id, message, stage, aplazado_por_silencio), countdown=espera
+        (channel, user_id, message, stage, aplazado_por_silencio), **({"kwargs": {"campana": campana}} if campana else {}), countdown=espera
     )
     key = scoped_key("scheduled_tasks", channel, user_id)
     redis_client.rpush(key, task.id)
@@ -636,11 +689,19 @@ def cancel_scheduled_tasks(channel: str, user_id: str):
             audit.record(user_id, channel, "task_cancel_requested", metadata={"task_id": str(tid)})
         redis_client.delete(key)
 
-def cancel_ad_reminder_stage(channel: str, user_id: str, stage: int):
+def cancel_ad_reminder_stage(channel: str, user_id: str, stage: int, *, terminate: bool = True):
     task_id = get_ad_task_id(channel, user_id, stage)
     if task_id:
-        celery_app.control.revoke(task_id, terminate=True)
-        audit.record(user_id, channel, "task_cancel_requested", metadata={"task_id": str(task_id)})
+        try:
+            celery_app.control.revoke(task_id, terminate=terminate)
+        except Exception:
+            if terminate:
+                raise
+            # Las tareas conversacionales vuelven a comprobar la campaña y la
+            # respuesta al enviar. Una revocación fallida no detiene la atención.
+            audit.record(user_id, channel, "task_cancel_failed", metadata={"task_id": str(task_id)})
+        else:
+            audit.record(user_id, channel, "task_cancel_requested", metadata={"task_id": str(task_id)})
         redis_client.delete(f"{scoped_key('ad_reminder_task', channel, user_id)}:{stage}")
 
 def schedule_smart_reminder_for_result(channel: Channel | str, user_id: str, reminder: dict):
@@ -688,6 +749,13 @@ def send_smart_reminder(
     # según el nuevo estado.
     if BufferService.has_pending(user_id, channel):
         audit.record(user_id, channel, "task_skipped", metadata={"status": "client_message_pending"})
+        return
+
+    if (
+        clientes_whatsapp_repo.modo_publicidad(channel) == "conversacional"
+        and has_ad_context(channel, user_id)
+        and get_ad_reminder_stage(channel, user_id) < 3
+    ):
         return
 
     if PostgresUserRepo().is_blocked(user_id, channel=channel):
@@ -843,8 +911,11 @@ def create_flow_report_and_block(channel: str, user_id: str, report_reason: str)
     clear_user_runtime_context(channel, user_id, cancel_scheduled=False, clear_reports=False)
 
 @celery_app.task
-def schedule_ad_programmed_messages(channel: str, user_id: str, dia: str, valor: str, hora: str, enlace: str):
-    if clientes_whatsapp_repo.es_recepcion_simple():
+def schedule_ad_programmed_messages(channel: str, user_id: str, dia: str, valor: str, hora: str, enlace: str, campana=None):
+    modo = clientes_whatsapp_repo.modo_publicidad(channel)
+    if clientes_whatsapp_repo.es_recepcion_simple() or modo == "desactivada" or (
+        (campana or modo == "conversacional") and not campana_publicidad_vigente(channel, user_id, campana)
+    ):
         return
     # Sustitución literal de variables conocidas; no interpreta expresiones ni formato.
     import re
@@ -866,7 +937,7 @@ def schedule_ad_programmed_messages(channel: str, user_id: str, dia: str, valor:
     tareas = [
         send_ad_reminder.apply_async(
             (channel, user_id, mensaje, etapa, plan.aplazado_por_silencio),
-            countdown=plan.segundos,
+            **({"kwargs": {"campana": campana}} if campana else {}), countdown=plan.segundos,
         )
         for mensaje, etapa, plan in zip((msg1, msg2, msg3), (1, 2, 3), planes)
     ]

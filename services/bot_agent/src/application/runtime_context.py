@@ -1,3 +1,6 @@
+import json
+from uuid import uuid4
+
 from src.application.buffer_service import BufferService, redis_client, scoped_key
 from src.domain.entities import Channel
 
@@ -67,6 +70,42 @@ def consume_welcome_context(channel: Channel | str, user_id: str) -> bool:
 def register_ad_context(channel: Channel | str, user_id: str):
     redis_client.setex(_key("ad_report_context", channel, user_id), RUNTIME_TTL_SECONDS, "1")
     redis_client.delete(_key("ad_report_consumed", channel, user_id))
+
+
+def iniciar_publicidad_conversacional(channel, user_id, clave, mensajes):
+    """Se invoca bajo el turno de salida, igual que el cierre por ingreso."""
+    if has_ad_context(channel, user_id) or redis_client.exists(_key("joined_group", channel, user_id)):
+        return None
+    campana = uuid4().hex
+    with redis_client.pipeline() as pipe:
+        pipe.setex(_key("ad_report_context", channel, user_id), RUNTIME_TTL_SECONDS, campana)
+        pipe.setex(_key("ad_details", channel, user_id), RUNTIME_TTL_SECONDS, json.dumps({
+            "plantilla": clave, "mensajes_de_la_invitacion": mensajes,
+        }, ensure_ascii=False))
+        pipe.delete(_key("ad_report_consumed", channel, user_id), _key("ad_reminder_stage", channel, user_id))
+        pipe.execute()
+    return campana
+
+
+def campana_publicidad_vigente(channel, user_id, campana=None):
+    return redis_client.get(_key("ad_report_context", channel, user_id)) == (campana or "1")
+
+
+def datos_publicidad(channel, user_id):
+    raw = redis_client.get(_key("ad_details", channel, user_id))
+    return json.loads(raw) if raw else {}
+
+
+def cerrar_publicidad_por_ingreso(channel, user_id):
+    """Invalida las tareas antes de revocarlas; se serializa con el envío."""
+    if not redis_client.delete(_key("ad_report_context", channel, user_id)):
+        return False
+    redis_client.setex(_key("joined_group", channel, user_id), RUNTIME_TTL_SECONDS, "1")
+    return True
+
+
+def publicidad_ya_atendida(channel, user_id):
+    return has_ad_context(channel, user_id) or bool(redis_client.exists(_key("joined_group", channel, user_id)))
 
 
 def register_keyword_context(channel: Channel | str, user_id: str):
@@ -162,6 +201,7 @@ def clear_user_runtime_context(
         _key("ad_report_context", channel, user_id),
         _key("ad_report_consumed", channel, user_id),
         _key("ad_reminder_stage", channel, user_id),
+        _key("ad_details", channel, user_id),
         _key("keyword_report_context", channel, user_id),
         _key("keyword_report_consumed", channel, user_id),
         _key("keyword_active_report", channel, user_id),

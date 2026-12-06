@@ -48,6 +48,7 @@ from src.infrastructure.repositories.conversation_state_repo import Conversation
 from src.infrastructure.repositories.postgres_user_repo import PostgresUserRepo
 from src.infrastructure.repositories.report_repository import ReportRepository
 from src.infrastructure.repositories import clientes_whatsapp_repo, instrucciones_repository
+from src.application.runtime_context import datos_publicidad, publicidad_ya_atendida
 from src.infrastructure.repositories.unanswered_question_repository import UnansweredQuestionRepository
 
 
@@ -527,6 +528,10 @@ class AgentPipeline:
     ):
         consultas = normalizar_consultas(search_queries)
         extra = {"search_queries": consultas} if consultas else {}
+        if clientes_whatsapp_repo.modo_publicidad(channel_value) == "conversacional":
+            datos = datos_publicidad(channel_value, user_id)
+            if datos:
+                extra["publicidad"] = datos
         call = lambda: self.rag.answer_question(
             question,
             context=f"{AGENT_FLOW}",
@@ -660,6 +665,12 @@ class AgentPipeline:
 
     def _city_invitation(self, state: AgentGraphState) -> AgentGraphState:
         from src.application.publicidad_service import PublicidadService
+
+        modo = clientes_whatsapp_repo.modo_publicidad(state["channel"])
+        if modo == "desactivada" or (
+            modo == "conversacional" and publicidad_ya_atendida(state["channel"], state["user_id"])
+        ):
+            return {"replies": [SAFE_CLARIFY_MESSAGE]}
 
         city_text = state["decision"].city or state["text"]
         user_name = state.get("user_name") or "Desconocido"

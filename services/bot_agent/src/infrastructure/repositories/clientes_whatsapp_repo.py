@@ -207,3 +207,22 @@ def es_recepcion_simple() -> bool:
         # Durante el despliegue, aún no se puede crear un perfil simple.
         return False
     return (fila or {}).get("modo_atencion") == "recepcion_simple"
+
+
+def modo_publicidad(channel: str) -> str:
+    proyecto_id = proyecto_actual()
+    if not proyecto_id or channel != "whatsapp":
+        return "desactivada"
+    try:
+        fila = consultar_uno(
+            "SELECT modo_publicidad FROM clientes_whatsapp WHERE id = %s AND activo",
+            (proyecto_id,),
+        )
+    except UndefinedColumn:
+        # El webhook puede iniciar mientras el dashboard aplica la migración.
+        fila = consultar_uno(
+            "SELECT slug FROM clientes_whatsapp WHERE id = %s AND activo",
+            (proyecto_id,),
+        )
+        return "clasica" if (fila or {}).get("slug") == "escuela-de-manejo" else "desactivada"
+    return (fila or {}).get("modo_publicidad", "desactivada")

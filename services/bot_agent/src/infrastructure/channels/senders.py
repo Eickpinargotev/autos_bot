@@ -1,3 +1,6 @@
+import time
+
+from src.application.buffer_service import redis_client, scoped_key
 from src.infrastructure.repositories import conversation_audit_repository as audit
 import httpx
 
@@ -115,10 +118,30 @@ class ChannelSenderRegistry:
         text: str,
         log_conversation: bool = True,
         prioridad: PrioridadSalida = PrioridadSalida.NORMAL,
+        verificar=None,
+        confirmar=None,
     ):
         """Envía una unidad lógica bajo el candado de la cuenta del negocio."""
         with turno_de_salida(channel, prioridad):
-            return cls._send_locked(channel, user_id, text, log_conversation)
+            if verificar is not None and not verificar():
+                return False
+            canal = getattr(channel, "value", channel)
+            guardar_hora = clientes_whatsapp_repo.modo_publicidad(canal) == "conversacional"
+            clave = scoped_key("ultimo_envio_publicidad", channel, user_id)
+            if guardar_hora:
+                # Reserva conservadora si el resultado del proveedor es incierto.
+                redis_client.setex(clave, 3600, time.time() + 120)
+            if cls._send_locked(channel, user_id, text, log_conversation) is False:
+                return False
+            if guardar_hora:
+                try:
+                    redis_client.setex(clave, 3600, time.time())
+                except Exception:
+                    # La reserva sigue vigente. Reintentar podría duplicar el envío.
+                    audit.record(user_id, channel, "send_clock_unavailable")
+            if confirmar is not None:
+                confirmar()
+            return True
 
     @classmethod
     def _send_locked(

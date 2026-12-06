@@ -132,6 +132,7 @@ class RagService:
         canal: Channel | str = "",
         current_message: str = "",
         search_queries: list[str] | None = None,
+        publicidad: dict | None = None,
     ) -> RagAnswer:
         if not self.client or not self.openai:
             return RagAnswer(has_answer=False, query_matches_message=None)
@@ -173,6 +174,13 @@ class RagService:
                     else:
                         previo["retrieval_queries"] = origenes
         chunks = list(encontrados.values())
+        if publicidad:
+            chunks.insert(0, {
+                "external_id": f"publicidad:{publicidad['plantilla']}",
+                "text": "Información de la invitación de este cliente. "
+                "Para consultas sobre esta invitación, usar sus datos específicos.\n"
+                + "\n".join(publicidad["mensajes_de_la_invitacion"]),
+            })
         # En conversaciones, incluso sin resultados verificamos si corresponde
         # registrar una pregunta sobre el mensaje actual.
         if not chunks and not current_message.strip():

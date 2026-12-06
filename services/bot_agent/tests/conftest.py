@@ -70,6 +70,7 @@ _MODULOS_CON_REDIS = (
     "src.infrastructure.channels.inbound_registry",
     "src.infrastructure.channels.outbound_registry",
     "src.infrastructure.channels.outbound_coordinator",
+    "src.infrastructure.channels.senders",
     "src.application.drenaje_recordatorios",
 )
 
@@ -155,6 +156,18 @@ def _aisla_servicios(monkeypatch):
         for funcion, retorno in _RETORNOS.items():
             if hasattr(modulo, funcion):
                 monkeypatch.setattr(modulo, funcion, MagicMock(return_value=retorno))
+
+    # El perfil inicial conserva publicidad clásica hasta activar la modalidad nueva.
+    from src.infrastructure.repositories import clientes_whatsapp_repo
+
+    monkeypatch.setattr(
+        clientes_whatsapp_repo, "consultar_uno", MagicMock(
+            side_effect=lambda sql, params=None: (
+                {"modo_publicidad": "clasica"}
+                if "SELECT modo_publicidad" in sql and params == (1,) else None
+            ),
+        ),
+    )
 
     # Sin una base simulada completa, el catálogo debe ejercer el respaldo
     # histórico de mensajes.json. Los casos específicos de Postgres repatchan
