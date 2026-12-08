@@ -27,6 +27,7 @@ def costos(request: Request, usuario=Depends(security.requiere_admin)):
         request,
         "costos.html",
         usuario,
+        historico=facturacion.historico_real_diario(),
         **_datos_reales(),
     )
 

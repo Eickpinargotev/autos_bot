@@ -4,6 +4,8 @@ Lo que se protege: cerrar un periodo NO puede perder información, y un cierre
 por error debe poder deshacerse.
 """
 
+from datetime import datetime
+
 import pytest
 
 from src.db import pool
@@ -51,9 +53,53 @@ def test_la_pantalla_admin_solo_presenta_costos_reales(sesion_admin):
     cuerpo = sesion_admin.get("/admin/costos").text
     assert "Consumo real" in cuerpo
     assert "Costo real" in cuerpo
+    assert "Histórico diario" in cuerpo
+    assert "Mensajes recibidos" in cuerpo
+    assert "Histórico diario" not in sesion_admin.get("/admin/costos/totales").text
     assert "Facturado" not in cuerpo
     assert "Tarifa" not in cuerpo
     assert "Margen" not in cuerpo
+
+
+def test_historico_cruza_medianoche_local_y_separa_mensajes_de_costo():
+    inicio = pool.consultar_uno("SELECT started_at FROM conversation_audit_coverage")["started_at"]
+    pool.ejecutar("UPDATE conversation_audit_coverage SET started_at = '2026-12-05 20:00+00'")
+    try:
+        pool.ejecutar(
+            """
+            INSERT INTO conversation_audit (proyecto_id, canal, client_id, event_type, source, occurred_at)
+            VALUES (1, 'whatsapp', '506', 'message_received', 'test', '2026-12-05 19:00+00'),
+                   (1, 'whatsapp', '506', 'message_received', 'test', '2026-12-06 05:59+00'),
+                   (1, 'whatsapp', '506', 'message_received', 'test', '2026-12-06 06:00+00'),
+                   (1, 'whatsapp', '506', 'human_message', 'test', '2026-12-06 07:00+00'),
+                   (1, 'whatsapp', '506', 'group_event', 'test', '2026-12-06 08:00+00')
+            """
+        )
+        pool.ejecutar(
+            """
+            INSERT INTO uso_eventos (periodo_id, categoria, modelo, ts, costo_real_microusd)
+            VALUES (%s, 'llm', 'modelo-a', '2026-12-05 05:59+00', 1000000),
+                   (%s, 'llm', 'modelo-a', '2026-12-06 05:59+00', 2000000),
+                   (%s, 'llm', 'modelo-b', '2026-12-06 06:00+00', 3000000),
+                   (%s, 'audio', 'audio', '2026-12-06 06:01+00', 500000)
+            """,
+            (facturacion.periodo_abierto()["id"],) * 4,
+        )
+        datos = facturacion.historico_real_diario(datetime.fromisoformat("2026-12-07T16:00:00+00:00"))
+    finally:
+        pool.ejecutar("UPDATE conversation_audit_coverage SET started_at = %s", (inicio,))
+
+    assert len(datos) == 90
+    sin_datos, parcial, completo, hoy = datos[-4:]
+    assert (sin_datos["fecha"], sin_datos["mensajes"], sin_datos["costo"]) == ("2026-12-04", None, 1)
+    assert (parcial["fecha"], parcial["mensajes"], parcial["mensajes_parciales"], parcial["costo"]) == (
+        "2026-12-05", 1, True, 2,
+    )
+    assert completo == {
+        "fecha": "2026-12-06", "mensajes": 1, "mensajes_parciales": False,
+        "costo": 3.5, "modelos": [{"nombre": "modelo-b", "llamadas": 1, "usd": 3}],
+    }
+    assert hoy["mensajes"] == 0 and hoy["costo"] == 0
 
 
 def test_cerrar_congela_los_totales_y_deja_el_nuevo_en_cero():

@@ -10,7 +10,9 @@ Reglas del modelo:
   `reincorporado_en_periodo_id` y las sumas del periodo abierto lo incluyen.
 """
 
+from datetime import datetime, time, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from src.db import pool
 
@@ -47,6 +49,80 @@ def totales_reales(proyecto_id: int | None = None) -> dict[str, Any]:
         "tokens_salida": int(fila.get("tokens_salida") or 0),
         "eventos": int(fila.get("eventos") or 0),
     }
+
+
+def historico_real_diario(ahora: datetime | None = None) -> list[dict[str, Any]]:
+    """Compara el costo registrado con los mensajes entrantes auditados."""
+    zona = ZoneInfo("America/Costa_Rica")
+    ahora = datetime.now(zona) if ahora is None else ahora.astimezone(zona)
+    hoy = ahora.date()
+    desde = hoy - timedelta(days=89)
+    inicio = datetime.combine(desde, time.min, zona)
+    costos = pool.consultar(
+        """
+        SELECT (ts AT TIME ZONE %s)::date AS fecha,
+               CASE WHEN categoria = 'llm' THEN COALESCE(NULLIF(modelo, ''), 'Sin modelo registrado') END AS modelo,
+               SUM(costo_real_microusd) AS costo, COUNT(*) AS eventos
+        FROM uso_eventos
+        WHERE ts >= %s AND ts < %s
+        GROUP BY 1, 2
+        ORDER BY costo DESC, modelo
+        """,
+        (zona.key, inicio, ahora),
+    )
+    cobertura = pool.consultar_uno(
+        """
+        SELECT GREATEST(started_at, %s::timestamptz - INTERVAL '3 months') AS desde
+        FROM conversation_audit_coverage
+        WHERE singleton
+        """,
+        (ahora,),
+    )
+    primer_dia = None
+    dia_parcial = None
+    mensajes = {}
+    if cobertura:
+        registrado_desde = cobertura["desde"].astimezone(zona)
+        primer_dia = registrado_desde.date()
+        if registrado_desde.time() != time.min:
+            dia_parcial = primer_dia
+        mensajes = {
+            fila["fecha"]: fila["mensajes"]
+            for fila in pool.consultar(
+                """
+                SELECT (occurred_at AT TIME ZONE %s)::date AS fecha, COUNT(*) AS mensajes
+                FROM conversation_audit
+                WHERE event_type = 'message_received' AND occurred_at >= %s AND occurred_at < %s
+                GROUP BY 1
+                """,
+                (zona.key, max(inicio, registrado_desde), ahora),
+            )
+        }
+
+    dias = {}
+    for desplazamiento in range(90):
+        fecha = desde + timedelta(days=desplazamiento)
+        dias[fecha] = {
+            "fecha": fecha.isoformat(),
+            "mensajes": mensajes.get(fecha, 0) if primer_dia and fecha >= primer_dia else None,
+            "mensajes_parciales": fecha == dia_parcial,
+            "costo": 0,
+            "modelos": [],
+        }
+
+    for fila in costos:
+        dia = dias[fila["fecha"]]
+        dia["costo"] += int(fila["costo"])
+        if fila["modelo"]:
+            dia["modelos"].append({
+                "nombre": fila["modelo"],
+                "llamadas": fila["eventos"],
+                "usd": usd(fila["costo"]),
+            })
+
+    for dia in dias.values():
+        dia["costo"] = usd(dia["costo"])
+    return list(dias.values())
 
 
 def desglose_real_por_categoria(proyecto_id: int | None = None) -> list[dict[str, Any]]:

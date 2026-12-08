@@ -6,9 +6,9 @@
     <div class="nota">{{ totales.tokens_entrada }} tokens entrada · {{ totales.tokens_salida }} salida</div>
   </div>
   <div class="cifra">
-    <div class="etiqueta">Mensajes</div>
-    <div class="valor">{{ totales.mensajes }}</div>
-    <div class="nota">{{ totales.eventos }} eventos</div>
+    <div class="etiqueta">Eventos de consumo</div>
+    <div class="valor">{{ totales.eventos }}</div>
+    <div class="nota">Registro acumulado de uso</div>
   </div>
   {# El prompt del sistema (>2900 tokens) se repite en cada turno y el proveedor
      cobra al 10% lo ya visto. Si este número se desploma, el prefijo dejó de
@@ -38,7 +38,7 @@
          forzar todo a "mensajes". #}
       {% for c in categorias %}
       <tr>
-        <td>{{ c.etiqueta }}</td>
+        <td>{{ ('Llamadas a modelos de texto' if c.categoria == 'llm' else c.etiqueta) }}</td>
         <td class="num">{{ c.eventos }}</td>
         <td>
           {%- if c.categoria == 'audio' -%}

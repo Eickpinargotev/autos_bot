@@ -1,0 +1,30 @@
+<section class="panel costos-historico" aria-labelledby="costos-historico-titulo" data-costos-historico hidden>
+  <div class="costos-historico-cabecera">
+    <div>
+      <h2 id="costos-historico-titulo">Histórico diario</h2>
+      <p>Hora de Costa Rica · Hoy en curso</p>
+    </div>
+    <div class="costos-historico-controles" role="group" aria-label="Series y periodo">
+      <button type="button" class="pastilla" data-serie="mensajes" aria-pressed="true">Mensajes recibidos</button>
+      <button type="button" class="pastilla" data-serie="costo" aria-pressed="true">Costo real</button>
+      <select aria-label="Periodo del histórico" data-periodo>
+        <option value="7">Últimos 7 días</option>
+        <option value="30" selected>Últimos 30 días</option>
+        <option value="90">Últimos 90 días</option>
+      </select>
+    </div>
+  </div>
+  <canvas class="costos-historico-grafico" aria-hidden="true"></canvas>
+  <p data-sin-series hidden>Selecciona una serie para ver su histórico.</p>
+  <p class="costos-historico-nota" data-cobertura hidden>Los mensajes se muestran según la cobertura de auditoría disponible. El primer día puede ser parcial.</p>
+  <div class="costos-historico-detalle">
+    <label>Día <input type="date" data-dia></label>
+    <output data-resumen></output>
+  </div>
+  <details class="costos-historico-modelos">
+    <summary>Costo por modelo de texto del día</summary>
+    <ul data-modelos></ul>
+  </details>
+  <script type="application/json" data-datos>{{ historico | tojson }}</script>
+</section>
+<script src="/static/costos-historico.js?v=1" defer></script>
