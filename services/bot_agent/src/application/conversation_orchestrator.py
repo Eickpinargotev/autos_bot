@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from src.infrastructure.repositories import conversation_audit_repository as audit
 
 from src.application import seguimiento_service
-from src.application.buffer_service import BufferService, redis_client, scoped_key
+from src.application.buffer_service import ENCABEZADO_CITA, BufferService, redis_client, scoped_key
 from src.application.message_catalog import mensajes_del_negocio, mensajes_db
 from src.application import anti_bot, human_intervention
 from src.application.runtime_context import (
@@ -360,7 +360,7 @@ class ConversationOrchestrator:
         agent_text = text
         if message.quoted_text:
             agent_text = (
-                f"Mensaje actual:\n{text}\n\n"
+                f"{ENCABEZADO_CITA}{text}\n\n"
                 f"[Mensaje citado por el cliente; úselo solo como contexto]:\n"
                 f"{message.quoted_text}"
             )

@@ -5,6 +5,8 @@ from src.application.project_context import proyecto_actual
 
 redis_client = redis.from_url(settings.REDIS_URL, decode_responses=True)
 
+ENCABEZADO_CITA = "Mensaje actual:\n"
+
 # TTL de seguridad para las claves del buffer (se borran solas si una tarea
 # nunca llega a drenarlas). Holgado respecto a MESSAGE_BUFFER_SECONDS.
 _BUFFER_TTL_SECONDS = 600
@@ -42,6 +44,17 @@ def scoped_key(prefix: str, channel: Channel | str, user_id: str) -> str:
     channel_value = channel.value if isinstance(channel, Channel) else channel
     return f"{prefix}:p{proyecto_actual()}:{channel_value}:{user_id}"
 
+def _formatear_turno(mensajes: list[str]) -> str:
+    # Una cita solo pertenece a su mensaje. Delimitar cada entrada también
+    # funciona para las ráfagas que ya estaban en Redis antes del despliegue.
+    if len(mensajes) > 1 and any(mensaje.startswith(ENCABEZADO_CITA) for mensaje in mensajes):
+        return "\n\n".join(
+            f"[Mensaje nuevo {numero} del cliente]\n{mensaje}"
+            for numero, mensaje in enumerate(mensajes, start=1)
+        )
+    return " ".join(mensajes)
+
+
 class BufferService:
     @staticmethod
     def add_message(user_id: str, text: str, channel: Channel | str = Channel.TELEGRAM) -> int:
@@ -64,7 +77,7 @@ class BufferService:
     def drain_if_current(user_id: str, channel: Channel | str, seq: int) -> str | None:
         """Drena el buffer solo si `seq` sigue siendo el último mensaje recibido.
 
-        Devuelve el texto concatenado si esta tarea es la vigente, o None si ya
+        Devuelve el texto del turno si esta tarea es la vigente, o None si ya
         llegó un mensaje más nuevo (tarea obsoleta que debe descartarse).
         """
         buffer_key = scoped_key("buffer", channel, user_id)
@@ -72,7 +85,7 @@ class BufferService:
         messages = _drain_if_current(keys=[buffer_key, seq_key], args=[str(seq)])
         if messages is None:
             return None
-        return " ".join(messages)
+        return _formatear_turno(messages)
 
     @staticmethod
     def has_pending(user_id: str, channel: Channel | str = Channel.TELEGRAM) -> bool:
@@ -89,7 +102,7 @@ class BufferService:
     def get_and_clear_buffer(user_id: str, channel: Channel | str = Channel.TELEGRAM) -> str:
         key = scoped_key("buffer", channel, user_id)
         messages = _drain_buffer(keys=[key]) or []
-        return " ".join(messages)
+        return _formatear_turno(messages)
 
     @staticmethod
     def add_image_info_count(user_id: str, channel: Channel | str = Channel.TELEGRAM) -> bool:

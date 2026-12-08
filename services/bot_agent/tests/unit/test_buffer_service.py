@@ -60,6 +60,28 @@ class BufferServiceTests(unittest.TestCase):
             args=["3"],
         )
 
+    def test_el_turno_separa_los_mensajes_nuevos_del_texto_citado(self):
+        citado = (
+            "Mensaje actual:\nHola\n\n"
+            "[Mensaje citado por el cliente; úselo solo como contexto]:\n"
+            "Para las personas que tienen el teórico viejo"
+        )
+        mensajes = [
+            citado,
+            "¿Cuánto cuesta el alquiler de moto?",
+            "¿Me puede mandar la publicación?",
+        ]
+        esperado = (
+            f"[Mensaje nuevo 1 del cliente]\n{citado}\n\n"
+            "[Mensaje nuevo 2 del cliente]\n¿Cuánto cuesta el alquiler de moto?\n\n"
+            "[Mensaje nuevo 3 del cliente]\n¿Me puede mandar la publicación?"
+        )
+        with patch("src.application.buffer_service._drain_if_current", return_value=mensajes), patch(
+            "src.application.buffer_service._drain_buffer", return_value=mensajes
+        ):
+            self.assertEqual(BufferService.drain_if_current("506", Channel.WHATSAPP, 3), esperado)
+            self.assertEqual(BufferService.get_and_clear_buffer("506", Channel.WHATSAPP), esperado)
+
     def test_has_pending_true_when_buffer_key_exists(self):
         with patch("src.application.buffer_service.redis_client.exists", return_value=1) as exists_mock:
             self.assertTrue(BufferService.has_pending("50688888888", Channel.WHATSAPP))
