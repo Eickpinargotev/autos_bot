@@ -17,6 +17,8 @@ from zoneinfo import ZoneInfo
 from src.db import pool
 
 MICRO = 1_000_000
+ZONA_CONSUMO = ZoneInfo("America/Costa_Rica")
+DIAS_HISTORICO = 90
 
 
 def usd(microusd: int | None) -> float:
@@ -51,12 +53,23 @@ def totales_reales(proyecto_id: int | None = None) -> dict[str, Any]:
     }
 
 
+def _cobertura_mensajes(ahora: datetime) -> dict[str, Any] | None:
+    return pool.consultar_uno(
+        """
+        SELECT GREATEST(started_at, %s::timestamptz - INTERVAL '3 months') AS desde
+        FROM conversation_audit_coverage
+        WHERE singleton
+        """,
+        (ahora,),
+    )
+
+
 def historico_real_diario(ahora: datetime | None = None) -> list[dict[str, Any]]:
     """Compara el costo registrado con los mensajes entrantes auditados."""
-    zona = ZoneInfo("America/Costa_Rica")
+    zona = ZONA_CONSUMO
     ahora = datetime.now(zona) if ahora is None else ahora.astimezone(zona)
     hoy = ahora.date()
-    desde = hoy - timedelta(days=89)
+    desde = hoy - timedelta(days=DIAS_HISTORICO - 1)
     inicio = datetime.combine(desde, time.min, zona)
     costos = pool.consultar(
         """
@@ -70,14 +83,7 @@ def historico_real_diario(ahora: datetime | None = None) -> list[dict[str, Any]]
         """,
         (zona.key, inicio, ahora),
     )
-    cobertura = pool.consultar_uno(
-        """
-        SELECT GREATEST(started_at, %s::timestamptz - INTERVAL '3 months') AS desde
-        FROM conversation_audit_coverage
-        WHERE singleton
-        """,
-        (ahora,),
-    )
+    cobertura = _cobertura_mensajes(ahora)
     primer_dia = None
     dia_parcial = None
     mensajes = {}
@@ -100,7 +106,7 @@ def historico_real_diario(ahora: datetime | None = None) -> list[dict[str, Any]]
         }
 
     dias = {}
-    for desplazamiento in range(90):
+    for desplazamiento in range(DIAS_HISTORICO):
         fecha = desde + timedelta(days=desplazamiento)
         dias[fecha] = {
             "fecha": fecha.isoformat(),
@@ -123,6 +129,71 @@ def historico_real_diario(ahora: datetime | None = None) -> list[dict[str, Any]]
     for dia in dias.values():
         dia["costo"] = usd(dia["costo"])
     return list(dias.values())
+
+
+def diagnostico_real_diario() -> dict[str, Any]:
+    """Exporta agregados de consumo y actividad, sin datos de contactos."""
+    ahora = datetime.now(ZONA_CONSUMO)
+    diario = historico_real_diario(ahora)
+    primera_fecha = datetime.fromisoformat(diario[0]["fecha"]).replace(tzinfo=ZONA_CONSUMO)
+    proyectos = pool.consultar("SELECT id, nombre FROM clientes_whatsapp ORDER BY id")
+    uso = pool.consultar(
+        """
+        SELECT (ts AT TIME ZONE %s)::date AS fecha, proyecto_id, canal, categoria, origen, modelo,
+               COUNT(*) AS eventos,
+               SUM(tokens_entrada) AS tokens_entrada,
+               SUM(tokens_cacheados) AS tokens_cacheados,
+               SUM(tokens_salida) AS tokens_salida,
+               SUM(costo_real_microusd) AS costo_real_microusd
+        FROM uso_eventos
+        WHERE ts >= %s AND ts < %s
+        GROUP BY 1, 2, 3, 4, 5, 6
+        ORDER BY 1, 2, 3, 4, 5, 6
+        """,
+        (ZONA_CONSUMO.key, primera_fecha, ahora),
+    )
+    cobertura = _cobertura_mensajes(ahora)
+    actividad = []
+    if cobertura:
+        actividad = pool.consultar(
+            """
+            SELECT (occurred_at AT TIME ZONE %s)::date AS fecha, proyecto_id, canal,
+                   COUNT(*) FILTER (WHERE event_type = 'message_received') AS mensajes_recibidos,
+                   COUNT(*) FILTER (WHERE event_type = 'decision') AS entradas_flujo_publicidad
+            FROM conversation_audit
+            WHERE occurred_at >= %s AND occurred_at < %s
+              AND (event_type = 'message_received'
+                   OR (event_type = 'decision' AND metadata->>'branch' = 'advertising'))
+            GROUP BY 1, 2, 3
+            ORDER BY 1, 2, 3
+            """,
+            (ZONA_CONSUMO.key, max(primera_fecha, cobertura["desde"]), ahora),
+        )
+    return {
+        "zona_horaria": ZONA_CONSUMO.key,
+        "generado_en": ahora,
+        "cobertura_auditoria_desde": cobertura["desde"] if cobertura else None,
+        "notas": {
+            "uso": "Eventos por origen y modelo, con costos registrados en USD. En LLM cada evento es una llamada.",
+            "actividad": "Conteos auditados. Las filas se incluyen si hubo actividad. "
+                         "Los días anteriores a la cobertura son desconocidos y sus límites pueden ser parciales.",
+            "publicidad": "Las entradas indican que se activó el flujo inicial. "
+                          "El origen publicidad incluye la extracción para ese flujo. "
+                          "Las respuestas del agente a contactos de anuncios también se registran como agente "
+                          "y el histórico de consumo no las identifica individualmente.",
+        },
+        "proyectos": proyectos,
+        "resumen_diario": diario,
+        "uso_diario": [
+            {
+                **fila,
+                "costo_real_microusd": int(fila["costo_real_microusd"]),
+                "costo_real_usd": usd(fila["costo_real_microusd"]),
+            }
+            for fila in uso
+        ],
+        "actividad_diaria": actividad,
+    }
 
 
 def desglose_real_por_categoria(proyecto_id: int | None = None) -> list[dict[str, Any]]:

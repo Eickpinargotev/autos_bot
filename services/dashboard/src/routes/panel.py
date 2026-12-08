@@ -1,6 +1,8 @@
 """Costos reales de operación, visibles exclusivamente para administración."""
 
 from fastapi import APIRouter, Depends, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.responses import JSONResponse
 
 from src.core import security
 from src.core.plantillas import render, render_fragmento
@@ -39,4 +41,15 @@ def costos_totales(request: Request, usuario=Depends(security.requiere_admin)):
         "_costos_totales.html",
         usuario,
         **_datos_reales(),
+    )
+
+
+@router.get("/admin/costos/diagnostico.json")
+def costos_diagnostico(usuario=Depends(security.requiere_admin)):
+    return JSONResponse(
+        jsonable_encoder(facturacion.diagnostico_real_diario()),
+        headers={
+            "Content-Disposition": 'attachment; filename="diagnostico-consumo.json"',
+            "Cache-Control": "no-store",
+        },
     )

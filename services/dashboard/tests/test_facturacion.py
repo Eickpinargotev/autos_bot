@@ -102,6 +102,41 @@ def test_historico_cruza_medianoche_local_y_separa_mensajes_de_costo():
     assert hoy["mensajes"] == 0 and hoy["costo"] == 0
 
 
+def test_descargar_diagnostico_agrega_costos_y_eventos_sin_datos_del_contacto(sesion_admin):
+    _evento(1_250_000, 0)
+    pool.ejecutar(
+        """
+        UPDATE uso_eventos SET client_id = 'contacto-privado', modelo = 'modelo-a',
+            tokens_entrada = 1500, tokens_cacheados = 1000, tokens_salida = 100
+        """
+    )
+    pool.ejecutar(
+        """
+        INSERT INTO conversation_audit (proyecto_id, canal, client_id, event_type, source, metadata)
+        VALUES (1, 'whatsapp', 'contacto-privado', 'message_received', 'test', '{}'),
+               (1, 'whatsapp', 'contacto-privado', 'decision', 'test', '{"branch": "advertising"}'),
+               (1, 'whatsapp', 'contacto-privado', 'decision', 'test', '{"branch": "keyword"}')
+        """
+    )
+
+    respuesta = sesion_admin.get("/admin/costos/diagnostico.json")
+    assert respuesta.status_code == 200
+    assert 'filename="diagnostico-consumo.json"' in respuesta.headers["content-disposition"]
+    assert respuesta.headers["cache-control"] == "no-store"
+    assert "contacto-privado" not in respuesta.text
+    datos = respuesta.json()
+    assert len(datos["resumen_diario"]) == 90
+    uso, = datos["uso_diario"]
+    assert uso["proyecto_id"] == 1 and uso["modelo"] == "modelo-a" and uso["origen"] == "agente"
+    assert uso["tokens_cacheados"] == 1000 and uso["eventos"] == 1 and uso["costo_real_usd"] == 1.25
+    assert sum(fila["mensajes_recibidos"] for fila in datos["actividad_diaria"]) == 1
+    assert sum(fila["entradas_flujo_publicidad"] for fila in datos["actividad_diaria"]) == 1
+
+
+def test_descargar_diagnostico_requiere_admin(sesion_cliente):
+    assert sesion_cliente.get("/admin/costos/diagnostico.json").status_code == 403
+
+
 def test_cerrar_congela_los_totales_y_deja_el_nuevo_en_cero():
     _evento(1000, 1600)
     anterior = facturacion.periodo_abierto()["id"]
