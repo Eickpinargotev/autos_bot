@@ -226,6 +226,29 @@ def test_el_panel_del_proyecto_usa_su_zona(sesion_cliente):
 
 # --- La ruta, entera ----------------------------------------------------------
 
+def test_configuracion_del_buffer_por_proyecto(sesion_admin):
+    segundo = clientes_whatsapp.crear("Segundo proyecto", "")
+    csrf = token_csrf(sesion_admin)
+
+    def guardar(proyecto_id, **campos):
+        return sesion_admin.post(
+            f"/admin/negocios/{proyecto_id}/config",
+            data={"csrf": csrf, "nombre": f"Proyecto {proyecto_id}", **campos},
+            follow_redirects=False,
+        )
+
+    assert clientes_whatsapp.obtener(segundo["id"])["buffer_segundos"] is None
+    assert guardar(1, buffer_segundos="3").status_code == 303
+    assert guardar(segundo["id"], buffer_segundos="15").status_code == 303
+    assert guardar(1).status_code == 303
+    for valor in ("0", "61", "3.5"):
+        assert "?error=" in guardar(1, buffer_segundos=valor).headers["location"]
+    assert clientes_whatsapp.obtener(1)["buffer_segundos"] == 3
+    assert clientes_whatsapp.obtener(segundo["id"])["buffer_segundos"] == 15
+    assert guardar(1, buffer_segundos="").status_code == 303
+    assert clientes_whatsapp.obtener(1)["buffer_segundos"] is None
+
+
 def test_el_proyecto_marca_un_reporte_revisado_desde_su_panel(sesion_cliente):
     reporte_id = _crear_reporte("por revisar")
 

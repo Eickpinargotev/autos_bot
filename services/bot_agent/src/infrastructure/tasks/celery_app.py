@@ -362,7 +362,8 @@ def transcribir_nota_de_voz(channel: str, user_id: str, user_name: str, payload:
 
     seq = BufferService.add_message(user_id, resultado.texto, canal)
     process_buffered_messages.apply_async(
-        (canal.value, user_id, user_name, seq), countdown=settings.MESSAGE_BUFFER_SECONDS
+        (canal.value, user_id, user_name, seq),
+        countdown=clientes_whatsapp_repo.buffer_segundos_del_proyecto(),
     )
     return {"transcrito": True, "segundos": resultado.segundos}
 

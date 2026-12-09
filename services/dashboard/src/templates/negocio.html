@@ -90,6 +90,13 @@
             </p>
           </div>
           <div style="margin-bottom:16px">
+            <label for="cfg-buffer">Espera para agrupar mensajes (segundos)</label>
+            <input id="cfg-buffer" type="number" name="buffer_segundos" min="1" max="60" step="1"
+                   value="{{ negocio.buffer_segundos | default('', true) }}"
+                   aria-describedby="cfg-buffer-ayuda" style="width:100%">
+            <p id="cfg-buffer-ayuda" class="sub" style="margin:6px 0 0">Déjalo vacío para usar el tiempo general.</p>
+          </div>
+          <div style="margin-bottom:16px">
             <label for="cfg-notas">Notas internas</label>
             <textarea id="cfg-notas" name="notas" rows="3" style="width:100%">{{ negocio.notas }}</textarea>
           </div>

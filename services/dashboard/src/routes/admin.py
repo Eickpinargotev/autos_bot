@@ -183,6 +183,12 @@ def negocio_crear(
     )
 
 
+async def _buffer_del_formulario(request: Request) -> str | None:
+    """Distingue un campo omitido de uno vacío, que restablece la herencia."""
+    valor = (await request.form()).get("buffer_segundos")
+    return str(valor) if valor is not None else None
+
+
 @router.post("/negocios/{negocio_id}/config")
 def negocio_config(
     request: Request,
@@ -192,12 +198,14 @@ def negocio_config(
     numero: str = Form(""),
     zona_horaria: str = Form(""),
     notas: str = Form(""),
+    buffer_segundos: str | None = Depends(_buffer_del_formulario),
     usuario=Depends(security.requiere_admin),
 ):
     security.verificar_csrf(request, csrf)
     try:
         clientes_whatsapp.actualizar_config(
-            negocio_id, nombre=nombre, numero=numero, zona_horaria=zona_horaria, notas=notas
+            negocio_id, nombre=nombre, numero=numero, zona_horaria=zona_horaria,
+            notas=notas, buffer_segundos=buffer_segundos,
         )
     except ValueError as e:
         return RedirectResponse(f"/admin/negocios/{negocio_id}?error={quote(str(e))}", status_code=303)

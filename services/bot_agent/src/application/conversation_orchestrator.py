@@ -23,14 +23,13 @@ from src.infrastructure.repositories.postgres_user_repo import PostgresUserRepo
 from src.infrastructure.repositories.report_repository import ReportRepository
 from src.infrastructure.repositories.conversation_log_repository import ConversationLogRepository
 from src.infrastructure.repositories.keyword_registry_repository import KeywordRegistryRepository
-from src.infrastructure.repositories import palabras_clave_repository
+from src.infrastructure.repositories import clientes_whatsapp_repo, palabras_clave_repository
 from src.infrastructure.tasks.celery_app import (
     cancel_scheduled_tasks,
     process_buffered_messages,
     schedule_keyword_programmed_messages,
     transcribir_nota_de_voz,
 )
-from src.core.config import settings
 
 
 # Lo que el bot no puede leer se acusa con un texto fijo, distinto por tipo:
@@ -337,7 +336,10 @@ class ConversationOrchestrator:
             )
         seq = BufferService.add_message(message.user_id, agent_text, message.channel)
         self._branch(message, "buffer_queued", {"sequence": seq})
-        process_buffered_messages.apply_async((message.channel.value, message.user_id, message.user_name, seq), countdown=settings.MESSAGE_BUFFER_SECONDS)
+        process_buffered_messages.apply_async(
+            (message.channel.value, message.user_id, message.user_name, seq),
+            countdown=clientes_whatsapp_repo.buffer_segundos_del_proyecto(),
+        )
         return []
 
     def _responder_por_media(self, message: InboundMessage, nodo: str) -> list[OrchestratorAction]:

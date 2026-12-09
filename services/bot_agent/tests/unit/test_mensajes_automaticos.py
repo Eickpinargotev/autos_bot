@@ -348,14 +348,18 @@ class PublicidadDeFacebookTests(unittest.TestCase):
             "src.application.conversation_orchestrator.BufferService.add_message",
             return_value=5,
         ) as buffer, patch(
+            "src.application.conversation_orchestrator.clientes_whatsapp_repo.buffer_segundos_del_proyecto",
+            return_value=3,
+        ), patch(
             "src.application.conversation_orchestrator.process_buffered_messages.apply_async"
-        ):
+        ) as encolar:
             repo.return_value.is_blocked.return_value = False
             ConversationOrchestrator().handle(mensaje)
 
         texto_enviado = buffer.call_args.args[1]
         self.assertIn("¿Vuelvo a llenar este?", texto_enviado)
         self.assertIn("Mensaje citado por el cliente", texto_enviado)
+        self.assertEqual(encolar.call_args.kwargs["countdown"], 3)
         self.assertIn("Formulario para solicitar la cita teórica", texto_enviado)
 
 
