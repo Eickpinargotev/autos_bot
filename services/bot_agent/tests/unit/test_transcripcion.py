@@ -114,7 +114,9 @@ class HistorialTests(unittest.TestCase):
              patch.object(celery_app.clientes_whatsapp_repo, "api_key_de_envio", return_value="k"), \
              patch.object(celery_app.seguimiento_service, "registrar_uso_audio"), \
              patch.object(celery_app.ConversationLogRepository, "log_inbound") as log, \
-             patch.object(celery_app.BufferService, "add_message", return_value=1) as buffer:
+             patch.object(celery_app.BufferService, "add_message", return_value=1) as buffer, \
+             patch.object(celery_app.clientes_whatsapp_repo, "buffer_segundos_del_proyecto", return_value=15), \
+             patch.object(celery_app.process_buffered_messages, "apply_async") as encolar:
             celery_app.transcribir_nota_de_voz("whatsapp", "50688888888", "Ana", _evento())
 
         # Al historial va el texto, marcado en event_type.
@@ -122,6 +124,7 @@ class HistorialTests(unittest.TestCase):
         self.assertEqual(log.call_args.kwargs["event_type"], "audio_transcrito")
         # Al buffer del agente va SOLO el texto, sin ninguna etiqueta.
         self.assertEqual(buffer.call_args.args[1], "cuanto cuesta")
+        self.assertEqual(encolar.call_args.kwargs["countdown"], 15)
 
     def test_se_cobra_el_audio_por_su_duracion(self):
         from src.infrastructure.tasks import celery_app

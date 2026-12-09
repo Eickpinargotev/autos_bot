@@ -8,8 +8,38 @@ os.environ.setdefault("POSTGRES_URL", "postgresql://user:pass@localhost:5432/tes
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
 os.environ.setdefault("OPENAI_API_KEY", "")
 
+from src.application import buffer_service
 from src.application.buffer_service import BufferService, scoped_key
+from src.application.project_context import ambito_proyecto
+from src.core.config import settings
 from src.domain.entities import Channel
+from src.infrastructure.repositories import clientes_whatsapp_repo
+
+
+def test_espera_por_proyecto_y_respaldo_global(monkeypatch):
+    valores = {1: 3, 2: 15, 3: None}
+    monkeypatch.setattr(settings, "MESSAGE_BUFFER_SECONDS", 7)
+
+    def consultar(_sql, parametros):
+        return {"buffer_segundos": valores[parametros[0]]}
+
+    monkeypatch.setattr(clientes_whatsapp_repo, "consultar_uno", consultar)
+    for proyecto, esperado in ((1, 3), (2, 15), (3, 7)):
+        with ambito_proyecto(proyecto):
+            assert clientes_whatsapp_repo.buffer_segundos_del_proyecto() == esperado
+
+
+def test_solo_el_ultimo_mensaje_puede_drenar_el_lote(monkeypatch):
+    # El script de módulo se registró antes de que el fixture cambiara el cliente.
+    script = buffer_service.redis_client.register_script(buffer_service._DRAIN_IF_CURRENT_LUA)
+    monkeypatch.setattr(buffer_service, "_drain_if_current", script)
+    canal = Channel.WHATSAPP
+    anterior = BufferService.add_message("cliente", "Hola", canal)
+    actual = BufferService.add_message("cliente", "¿Hay citas?", canal)
+
+    assert BufferService.drain_if_current("cliente", canal, anterior) is None
+    assert BufferService.drain_if_current("cliente", canal, actual) == "Hola ¿Hay citas?"
+    assert BufferService.drain_if_current("cliente", canal, actual) is None
 
 
 class BufferServiceTests(unittest.TestCase):

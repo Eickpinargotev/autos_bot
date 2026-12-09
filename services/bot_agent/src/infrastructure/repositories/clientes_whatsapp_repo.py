@@ -20,13 +20,18 @@ propaga excepciones: es diagnóstico, no puede tumbar la atención de un cliente
 """
 
 import hmac
+import logging
 import time
 from typing import Any
 
+from psycopg2 import Error as PostgresError
 from psycopg2.errors import UndefinedColumn
 
+from src.core.config import settings
 from src.infrastructure.repositories.postgres_conn import consultar, consultar_uno, ejecutar
 from src.application.project_context import proyecto_actual
+
+log = logging.getLogger(__name__)
 
 # Cuánto se recuerda la resolución de un token (y también su ausencia: así un
 # token inválido repetido no golpea la base en cada intento).
@@ -55,6 +60,22 @@ def zona_horaria_del_proyecto(proyecto_id: int | None = None) -> str:
         print(f"Error leyendo zona horaria del negocio: {exc}")
         return "America/Costa_Rica"
     return str((fila or {}).get("zona_horaria") or "America/Costa_Rica")
+
+
+def buffer_segundos_del_proyecto() -> int:
+    """Consulta la espera del proyecto actual al programar un lote nuevo."""
+    proyecto_id = proyecto_actual()
+    if proyecto_id:
+        try:
+            fila = consultar_uno(
+                "SELECT buffer_segundos FROM clientes_whatsapp WHERE id = %s",
+                (proyecto_id,),
+            )
+            if fila and fila["buffer_segundos"] is not None:
+                return fila["buffer_segundos"]
+        except PostgresError:
+            log.warning("No se pudo consultar la espera del proyecto %s", proyecto_id, exc_info=True)
+    return settings.MESSAGE_BUFFER_SECONDS
 
 
 def por_token(token: str) -> dict[str, Any] | None:

@@ -220,7 +220,8 @@ def eliminar(cliente_id: int) -> int:
 
 
 def actualizar_config(
-    cliente_id: int, *, nombre: str = "", numero: str = "", zona_horaria: str = "", notas: str = ""
+    cliente_id: int, *, nombre: str = "", numero: str = "", zona_horaria: str = "",
+    notas: str = "", buffer_segundos: str | None = None,
 ) -> dict[str, Any] | None:
     nombre = str(nombre or "").strip()
     if not nombre:
@@ -228,11 +229,19 @@ def actualizar_config(
     if zona_horaria and zona_horaria not in ZONAS_HORARIAS:
         raise ValueError("Zona horaria no reconocida.")
 
+    espera = None
+    entrada = (buffer_segundos or "").strip()
+    if entrada:
+        if not (entrada.isascii() and entrada.isdecimal()) or len(entrada) > 2 or not 1 <= int(entrada) <= 60:
+            raise ValueError("Ingresa un tiempo de espera entero de 1 a 60 segundos.")
+        espera = int(entrada)
+
     return _con_url(
         pool.consultar_uno(
             """
             UPDATE clientes_whatsapp
-            SET nombre = %s, numero = %s, zona_horaria = %s, notas = %s
+            SET nombre = %s, numero = %s, zona_horaria = %s, notas = %s,
+                buffer_segundos = CASE WHEN %s THEN %s ELSE buffer_segundos END
             WHERE id = %s
             RETURNING *
             """,
@@ -241,6 +250,8 @@ def actualizar_config(
                 str(numero or "").strip()[:40],
                 zona_horaria or "America/Costa_Rica",
                 str(notas or "").strip(),
+                buffer_segundos is not None,
+                espera,
                 int(cliente_id),
             ),
         )
