@@ -556,7 +556,13 @@ class ConversationOrchestrator:
 
         if not solo_respuesta:
             cancel_scheduled_tasks(message.channel.value, message.user_id)
-            repo.block_user(message.user_id, reason=f"Flujo keyword {keyword}", channel=message.channel)
+            repo.block_user(
+                message.user_id,
+                reason=f"Flujo keyword {keyword}",
+                hours=palabra.get("pausa_horas") or 0,
+                channel=message.channel,
+                preservar_otras_pausas=True,
+            )
             KeywordRegistryRepository.register_if_missing(message.user_id, message.user_name, message.channel, keyword)
             register_keyword_context(message.channel, message.user_id)
             schedule_keyword_programmed_messages.apply_async(

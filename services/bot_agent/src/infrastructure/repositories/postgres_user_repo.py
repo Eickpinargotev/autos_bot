@@ -20,7 +20,10 @@ class PostgresUserRepo:
         # Calienta la conexión compartida (y crea las tablas la primera vez).
         _SharedConnection.get()
 
-    def block_user(self, user_id: str, reason: str = "", days: int = 0, hours: int = 0, channel: Channel | str = Channel.TELEGRAM):
+    def block_user(
+        self, user_id: str, reason: str = "", days: int = 0, hours: int = 0,
+        channel: Channel | str = Channel.TELEGRAM, *, preservar_otras_pausas: bool = False,
+    ):
         proyecto_id = proyecto_actual()
         if not proyecto_id:
             return
@@ -36,8 +39,11 @@ class PostgresUserRepo:
                     "WITH audit_context AS MATERIALIZED (SELECT set_config('app.conversation_audit', %s, true)) "
                     "INSERT INTO users_blocked (proyecto_id, user_id, reason, expires_at) SELECT %s, %s, %s, %s FROM audit_context "
                     "ON CONFLICT (proyecto_id, user_id) DO UPDATE SET reason = EXCLUDED.reason, expires_at = EXCLUDED.expires_at "
-                    "WHERE users_blocked.reason IS DISTINCT FROM %s",
-                    (audit.sql_context(), proyecto_id, blocked_id, reason, expires_at, MOTIVO_PAUSA_ANTI_BOT),
+                    "WHERE users_blocked.reason IS DISTINCT FROM %s "
+                    "AND (NOT %s OR starts_with(users_blocked.reason, 'Flujo keyword ') "
+                    "OR users_blocked.expires_at <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC')",
+                    (audit.sql_context(), proyecto_id, blocked_id, reason, expires_at,
+                     MOTIVO_PAUSA_ANTI_BOT, preservar_otras_pausas),
                 )
 
         run_query(op)

@@ -21,11 +21,13 @@ _PALABRAS = {
     "tareas": {
         "id": 1,
         "palabra": "tareas",
+        "pausa_horas": 24,
         "textos": ["Para iniciar con el curso teórico...\nMOTOCICLETA: enlace"],
     },
     "transporte": {
         "id": 2,
         "palabra": "transporte",
+        "pausa_horas": None,
         "textos": ["Para iniciar con el curso teórico de transporte público..."],
     },
 }
@@ -78,7 +80,9 @@ class KeywordFlowTests(unittest.TestCase):
         repo.block_user.assert_called_once_with(
             "50688888888",
             reason="Flujo keyword tareas",
+            hours=24,
             channel=Channel.WHATSAPP,
+            preservar_otras_pausas=True,
         )
         registry_mock.assert_called_once_with("50688888888", "Cliente", Channel.WHATSAPP, "tareas")
         register_mock.assert_called_once_with(Channel.WHATSAPP, "50688888888")
@@ -100,7 +104,7 @@ class KeywordFlowTests(unittest.TestCase):
         ):
             actions = ConversationOrchestrator().handle(self._message(" transporte "))
 
-        repo.block_user.assert_called_once()
+        self.assertEqual(repo.block_user.call_args.kwargs["hours"], 0)
         self.assertEqual(len(actions), 1)
         self.assertIn("transporte público", actions[0].text)
         self.assertNotIn("MOTOCICLETA", actions[0].text)
@@ -155,7 +159,9 @@ class KeywordFlowTests(unittest.TestCase):
                 repo.block_user.assert_called_once_with(
                     "50688888888",
                     reason=reason,
+                    hours=_PALABRAS[keyword]["pausa_horas"] or 0,
                     channel=Channel.WHATSAPP,
+                    preservar_otras_pausas=True,
                 )
                 registry_mock.assert_called_once_with("50688888888", "Cliente", Channel.WHATSAPP, keyword)
                 register_mock.assert_called_once_with(Channel.WHATSAPP, "50688888888")
@@ -198,7 +204,9 @@ class KeywordFlowTests(unittest.TestCase):
                 repo.block_user.assert_called_once_with(
                     "50688888888",
                     reason=f"Flujo keyword {keyword}",
+                    hours=_PALABRAS[keyword]["pausa_horas"] or 0,
                     channel=Channel.WHATSAPP,
+                    preservar_otras_pausas=True,
                 )
                 schedule_mock.assert_called_once()
                 self.assertEqual(len(actions), 1)

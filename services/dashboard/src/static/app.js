@@ -1254,3 +1254,11 @@ document.querySelectorAll("[data-configuracion-modelo]").forEach((panel) => {
     resumen.focus();
   }));
 });
+
+// El campo de horas solo se envía cuando la pausa tiene vencimiento.
+document.querySelectorAll("[data-pausa-indefinida]").forEach((indefinida) => {
+  const horas = document.getElementById(indefinida.dataset.pausaIndefinida);
+  const sincronizar = () => { horas.disabled = indefinida.checked; };
+  indefinida.addEventListener("change", sincronizar);
+  sincronizar();
+});

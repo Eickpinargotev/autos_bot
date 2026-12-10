@@ -17,6 +17,22 @@
 </span>
 {% endmacro %}
 
+{% macro campos_pausa(id, horas) %}
+<div style="margin:12px 0">
+  <input type="hidden" name="editar_pausa" value="true">
+  <label for="pausa-horas-{{ id }}">Pausa del agente (horas)</label>
+  <div class="linea">
+    <input id="pausa-horas-{{ id }}" type="number" name="pausa_horas" min="24" step="1"
+           value="{{ horas if horas is not none else 24 }}" required {{ 'disabled' if horas is none }}>
+    <label class="linea" style="margin:0">
+      <input type="checkbox" name="pausa_indefinida" value="true"
+             data-pausa-indefinida="pausa-horas-{{ id }}" {{ 'checked' if horas is none }}>
+      Indefinida
+    </label>
+  </div>
+</div>
+{% endmacro %}
+
 {% block contenido %}
 <div class="titulo-con-acciones">
   <div>
@@ -27,7 +43,7 @@
       {% else %}
       Si el cliente escribe <strong>exactamente</strong> una de estas palabras, y solo
       la palabra, salen sus mensajes y la conversación pasa a manos tuyas: el agente
-      deja de responder hasta que tú intervengas. Después salen los recordatorios que
+      se pausa durante el plazo configurado. Después salen los recordatorios que
       hayas programado, contados desde ese momento.
       {% endif %}
     </p>
@@ -78,12 +94,15 @@
       <label for="palabra-txt-{{ p.id }}">La palabra que dispara el flujo</label>
       <div class="linea">
         <input id="palabra-txt-{{ p.id }}" name="palabra" value="{{ p.palabra }}" required style="flex:1">
-        <button class="mini">Guardar</button>
       </div>
       <p class="sub" style="margin:6px 0 0">
         Tiene que llegar sola y exacta: «{{ p.palabra }}» dispara el flujo,
         «tengo dudas del {{ p.palabra }}» no. Da igual con mayúsculas o sin ellas.
       </p>
+      {% if not proyecto or proyecto.modo_atencion != 'recepcion_simple' %}
+      {{ campos_pausa(p.id, p.pausa_horas) }}
+      {% endif %}
+      <button class="mini">Guardar</button>
     </form>
 
     <hr class="separador">
@@ -275,6 +294,9 @@
         Una sola palabra, la que le vas a decir a tus clientes que escriban. No puede
         repetirse.
       </p>
+      {% if not proyecto or proyecto.modo_atencion != 'recepcion_simple' %}
+      {{ campos_pausa('nueva', 24) }}
+      {% endif %}
       <div class="linea" style="justify-content:flex-end">
         <button class="mini" type="button" data-cierra>Cancelar</button>
         <button class="primario">Crear</button>

@@ -57,6 +57,9 @@ def costo_microusd(
     cached_tokens: int,
     completion_tokens: int,
     modelo: str = "",
+    *,
+    escritos_30m: int = 0,
+    escritos_12h: int = 0,
 ) -> int:
     """Costo en micro-USD de una llamada, con el precio del modelo que la atendió.
 
@@ -67,13 +70,19 @@ def costo_microusd(
     caen en el precio de respaldo.
     """
     precio = precios_repository.precio_de(modelo or settings.OPENAI_MODEL)
-    no_cacheados = max(int(prompt_tokens) - int(cached_tokens), 0)
-    usd = (
-        no_cacheados * precio.entrada_usd_1m
-        + int(cached_tokens) * precio.cacheado_usd_1m
+    entrada = max(int(prompt_tokens), 0)
+    cacheados = min(max(int(cached_tokens), 0), entrada)
+    restantes = entrada - cacheados
+    escritos_12h = min(max(escritos_12h, 0), restantes)
+    escritos_30m = min(max(escritos_30m, 0), restantes - escritos_12h)
+    normales = restantes - escritos_30m - escritos_12h
+    return round(
+        normales * precio.entrada_usd_1m
+        + cacheados * precio.cacheado_usd_1m
+        + escritos_30m * precio.entrada_usd_1m * 1.25
+        + escritos_12h * precio.entrada_usd_1m * 2.5
         + int(completion_tokens) * precio.salida_usd_1m
-    ) / 1_000_000
-    return round(usd * _MICRO)
+    )
 
 
 def costo_audio_microusd(segundos: int, modelo: str = "") -> int:
@@ -121,10 +130,20 @@ def registrar_uso_llm(
         completion = _entero_estricto(getattr(usage, "completion_tokens", getattr(usage, "output_tokens", 0)))
         detalles = getattr(usage, "prompt_tokens_details", getattr(usage, "input_tokens_details", None))
         cached = _entero_estricto(getattr(detalles, "cached_tokens", 0))
+        escritos = _entero_estricto(getattr(detalles, "cache_write_tokens", 0))
+        desglose = getattr(detalles, "cache_write_tokens_details", None)
+        escritos_12h = _entero_estricto(getattr(desglose, "ttl_12h_tokens", 0))
+        escritos_30m = max(
+            _entero_estricto(getattr(desglose, "ttl_30m_tokens", 0)),
+            escritos - escritos_12h,
+        )
         if not prompt and not completion:
             return
         modelo_usado = modelo or settings.OPENAI_MODEL
-        micro = costo_microusd(prompt, cached, completion, modelo_usado)
+        micro = costo_microusd(
+            prompt, cached, completion, modelo_usado,
+            escritos_30m=escritos_30m, escritos_12h=escritos_12h,
+        )
 
         pipe = redis_client.pipeline()
         if client_id and canal:

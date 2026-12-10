@@ -12,6 +12,8 @@ tarea y el cliente recibe el mismo recordatorio una y otra vez.
 
 import pytest
 
+from src.db import pool
+from src.db.migrate import DIRECTORIO_MIGRACIONES
 from src.services import media, palabras_clave
 from tests.conftest import ServicioDeProyecto, token_csrf
 
@@ -32,6 +34,49 @@ def test_las_dos_palabras_de_siempre_estan_migradas():
     # Los dos se llevan los mismos recordatorios: solo cambia el primer mensaje.
     assert len(palabras["tareas"]["recordatorios"]) == 3
     assert len(palabras["transporte"]["recordatorios"]) == 3
+    assert palabras["tareas"]["pausa_horas"] == 24
+
+
+
+def test_migracion_limita_solo_las_pausas_indefinidas_de_tareas():
+    migracion = DIRECTORIO_MIGRACIONES / "049_pausa_por_palabra_clave.sql"
+    with pool.conexion(autocommit=False) as conn, conn.cursor() as cur:
+        cur.execute("""
+            CREATE TEMP TABLE palabras_clave (palabra text) ON COMMIT DROP;
+            CREATE TEMP TABLE users_blocked (
+                proyecto_id integer, user_id text, reason text, blocked_at timestamp, expires_at timestamp
+            ) ON COMMIT DROP;
+            CREATE TEMP TABLE conversation_audit (
+                id integer, proyecto_id integer, canal text, client_id text, occurred_at timestamptz,
+                event_type text, metadata jsonb
+            ) ON COMMIT DROP;
+            INSERT INTO palabras_clave VALUES ('tareas'), ('transporte');
+            INSERT INTO users_blocked VALUES
+                (1, 'whatsapp:1', 'Flujo keyword tareas', '2020-01-01 00:00', NULL),
+                (2, 'whatsapp:1', 'Flujo keyword tareas', '2020-01-01 00:00', NULL),
+                (1, 'whatsapp:2', 'Flujo keyword transporte', '2020-01-01 00:00', NULL),
+                (1, 'whatsapp:3', 'Bloqueado por comando', '2020-01-01 00:00', NULL),
+                (1, 'whatsapp:4', 'Flujo keyword tareas', '2020-01-01 00:00', '2030-01-01 00:00');
+            INSERT INTO conversation_audit VALUES
+                (1, 1, 'whatsapp', '1', '2020-01-01 00:00+00', 'block_created',
+                 '{"block_kind":"temporary","after":{"reason_code":"keyword","stored_initial_at":"2020-01-01T00:00:00Z"}}'),
+                (2, 1, 'whatsapp', '1', '2020-01-03 01:00+00', 'block_updated',
+                 '{"block_kind":"temporary","after":{"reason_code":"keyword","stored_initial_at":"2020-01-01T00:00:00Z"}}');
+        """)
+        cur.execute(migracion.read_text())
+        cur.execute("INSERT INTO palabras_clave (palabra) VALUES ('nueva')")
+        cur.execute("SELECT palabra, pausa_horas FROM palabras_clave ORDER BY palabra")
+        assert cur.fetchall() == [("nueva", 24), ("tareas", 24), ("transporte", None)]
+        cur.execute("""
+            SELECT
+                (SELECT expires_at = '2020-01-04 01:00' FROM users_blocked WHERE proyecto_id = 1 AND user_id = 'whatsapp:1'),
+                (SELECT expires_at = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + INTERVAL '24 hours'
+                 FROM users_blocked WHERE proyecto_id = 2 AND user_id = 'whatsapp:1'),
+                (SELECT count(*) FROM users_blocked WHERE user_id IN ('whatsapp:2', 'whatsapp:3') AND expires_at IS NULL),
+                (SELECT expires_at = '2030-01-01 00:00' FROM users_blocked WHERE user_id = 'whatsapp:4')
+        """)
+        assert cur.fetchone() == (True, True, 2, True)
+        conn.rollback()
 
 
 def test_la_palabra_se_guarda_en_minusculas():
@@ -205,6 +250,24 @@ def test_la_pagina_lista_las_palabras_y_abre_sus_ventanas(sesion_cliente):
     assert "tareas" in cuerpo and "transporte" in cuerpo
     assert "data-abre=\"palabra-" in cuerpo
     assert "Recordatorio 1" in cuerpo
+
+
+def test_pausa_configurable_desde_el_formulario(sesion_cliente):
+    palabra = palabras_clave.crear("examen", "german")
+    assert palabra["pausa_horas"] == 24
+    ruta = f"/palabras-clave/{palabra['id']}"
+    datos = {"palabra": "examen", "editar_pausa": "true", "csrf": token_csrf(sesion_cliente)}
+    assert 'name="pausa_horas" min="24"' in sesion_cliente.get("/palabras-clave").text
+
+    for entrada, resultado in (({"pausa_horas": "48"}, 48), ({"pausa_indefinida": "true"}, None)):
+        respuesta = sesion_cliente.post(ruta, data=datos | entrada, follow_redirects=False)
+        assert "aviso=" in respuesta.headers["location"]
+        assert palabras_clave.obtener(palabra["id"])["pausa_horas"] == resultado
+
+    for horas in ("23", "24.5", ""):
+        respuesta = sesion_cliente.post(ruta, data=datos | {"pausa_horas": horas}, follow_redirects=False)
+        assert "error=" in respuesta.headers["location"]
+        assert palabras_clave.obtener(palabra["id"])["pausa_horas"] is None
 
 
 def test_un_minuto_invalido_avisa_y_no_guarda(sesion_cliente):

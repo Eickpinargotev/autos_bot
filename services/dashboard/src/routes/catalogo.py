@@ -379,12 +379,19 @@ def listar_palabras(request: Request, usuario=Depends(security.requiere_negocio)
 def crear_palabra(
     request: Request,
     palabra: str = Form(...),
+    pausa_horas: str = Form(""),
+    pausa_indefinida: bool = Form(False),
+    editar_pausa: bool = Form(False),
     csrf: str = Form(""),
     usuario=Depends(security.requiere_negocio),
 ):
     security.verificar_csrf(request, csrf)
     try:
-        creada = palabras_clave.crear(_proyecto_id(usuario), palabra, usuario["usuario"])
+        creada = palabras_clave.crear(
+            _proyecto_id(usuario), palabra, usuario["usuario"],
+            pausa_horas=pausa_horas if editar_pausa else 24,
+            pausa_indefinida=editar_pausa and pausa_indefinida,
+        )
     except ValueError as e:
         return RedirectResponse(url=f"/palabras-clave?error={quote(str(e))}", status_code=303)
     return RedirectResponse(url=f"/palabras-clave?abierta={creada['id']}", status_code=303)
@@ -395,12 +402,19 @@ def renombrar_palabra(
     request: Request,
     palabra_id: int,
     palabra: str = Form(...),
+    pausa_horas: str = Form(""),
+    pausa_indefinida: bool = Form(False),
+    editar_pausa: bool = Form(False),
     csrf: str = Form(""),
     usuario=Depends(security.requiere_negocio),
 ):
     security.verificar_csrf(request, csrf)
     try:
-        palabras_clave.renombrar(_proyecto_id(usuario), palabra_id, palabra)
+        palabras_clave.renombrar(
+            _proyecto_id(usuario), palabra_id, palabra,
+            pausa_horas=pausa_horas if editar_pausa else None,
+            pausa_indefinida=editar_pausa and pausa_indefinida,
+        )
     except ValueError as e:
         return _volver_a_palabra(palabra_id, error=str(e))
     return _volver_a_palabra(palabra_id, aviso="Palabra guardada")
