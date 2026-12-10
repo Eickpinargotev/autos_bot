@@ -9,7 +9,7 @@ from openai import OpenAI
 from src.application import seguimiento_service
 from src.core.config import settings
 from src.core.consultas_rag import MAX_CONSULTAS_RAG, MAX_LARGO_CONSULTA, normalizar_consultas
-from src.core.modelos import configuracion_rag
+from src.core.modelos import configuracion_rag, llamar_json
 from src.domain.entities import Channel
 from src.infrastructure.logging.tool_call_logger import ToolCallLogger
 from src.infrastructure.repositories.postgres_conn import consultar, consultar_uno
@@ -207,20 +207,17 @@ class RagService:
             # La redacción tiene modelo y esfuerzo propios; la búsqueda de
             # chunks y los embeddings conservan su configuración independiente.
             modelo, model_kwargs = configuracion_rag()
-            completion = self.openai.chat.completions.create(
-                model=modelo,
-                response_format=ANSWER_RESPONSE_FORMAT,
-                messages=messages,
-                **model_kwargs,
+            completion, contenido, peticion = llamar_json(
+                self.openai, modelo, messages, ANSWER_RESPONSE_FORMAT, model_kwargs,
             )
             seguimiento_service.registrar_uso_llm(
                 client_id, canal, getattr(completion, "usage", None), origen="rag", modelo=modelo
             )
-            data = json.loads(completion.choices[0].message.content or "{}")
+            data = json.loads(contenido or "{}")
             from src.application.unified_agent import _record_model_trace
             _record_model_trace(
                 client_id=client_id, canal=canal, agent="RAG", model=modelo,
-                request={"messages": messages, "response_format": ANSWER_RESPONSE_FORMAT, **model_kwargs},
+                request=peticion,
                 response=data, usage=getattr(completion, "usage", None),
                 duration_ms=ToolCallLogger._duration_ms(started),
             )

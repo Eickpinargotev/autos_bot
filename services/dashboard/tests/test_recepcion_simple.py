@@ -156,7 +156,31 @@ def test_editar_solo_modelo_guarda_por_agente_y_permite_restaurar_entorno(sesion
         assert fila == {"modelo": modelo, "esfuerzo": nivel}
         invalida = cliente.post(ruta, data={**datos, "esfuerzo": "inválido"}, follow_redirects=False)
         assert "error=" in invalida.headers["location"]
-        assert cliente.post(ruta, data={**datos, "modelo": "recomendado"}, follow_redirects=False).status_code == 303
+        assert cliente.post(ruta, data={**datos, "modelo": "recomendado", "esfuerzo": "heredado"}, follow_redirects=False).status_code == 303
         assert not pool.consultar_uno(
             "SELECT 1 FROM proyecto_modelos_agente WHERE proyecto_id = 1 AND tipo = %s", (tipo,)
         )
+
+def test_puede_heredar_modelo_y_elegir_esfuerzo_o_usar_un_gpt_41(sesion_cliente, monkeypatch):
+    monkeypatch.setenv("OPENAI_MODEL_SUPERVISOR", "gpt-6.1-sol")
+    ruta = "/agente/prompts/supervisor"
+    datos = {"csrf": token_csrf(sesion_cliente),
+             "contenido": instrucciones.activa(1, "supervisor")["contenido"]}
+
+    def guardar(modelo, **campos):
+        return sesion_cliente.post(ruta, data={**datos, "modelo": modelo, **campos}, follow_redirects=False)
+
+    def preferencia():
+        return pool.consultar_uno(
+            "SELECT modelo, esfuerzo FROM proyecto_modelos_agente WHERE proyecto_id = 1 AND tipo = 'supervisor'"
+        )
+
+    assert "aviso=" in guardar("recomendado", esfuerzo="high").headers["location"]
+    assert preferencia() == {"modelo": None, "esfuerzo": "high"}
+    html = sesion_cliente.get("/agente/instrucciones").text
+    assert "Buscar modelo" in html and "gpt-6.2-sol" in html
+    assert "aviso=" in guardar("gpt-4.1").headers["location"]
+    assert preferencia() == {"modelo": "gpt-4.1", "esfuerzo": "none"}
+    assert "error=" in guardar("gpt-4.1", esfuerzo="high").headers["location"]
+    assert "error=" in guardar("gpt-6.2-sol", esfuerzo="none").headers["location"]
+    assert preferencia() == {"modelo": "gpt-4.1", "esfuerzo": "none"}

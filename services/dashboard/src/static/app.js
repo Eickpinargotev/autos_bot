@@ -1192,17 +1192,59 @@
   });
 })();
 
-document.querySelectorAll("[data-modelo-agente]").forEach((modelo) => {
-  const esfuerzo = modelo.form.querySelector("[data-esfuerzo-agente]");
-  modelo.addEventListener("change", () => {
-    const niveles = modelo.selectedOptions[0].dataset.esfuerzos.split(",").filter(Boolean);
-    const anterior = esfuerzo.value;
-    esfuerzo.replaceChildren(...niveles.map(nivel => new Option(nivel, nivel)));
-    esfuerzo.disabled = niveles.length === 0;
-    if (esfuerzo.disabled) {
-      esfuerzo.add(new Option("Heredado", ""));
-    } else if (niveles.includes(anterior)) {
-      esfuerzo.value = anterior;
+document.querySelectorAll("[data-configuracion-modelo]").forEach((panel) => {
+  const selector = panel.querySelector("[data-selector-modelo]");
+  const resumen = selector.querySelector("summary");
+  const busqueda = panel.querySelector("[data-buscar-modelo]");
+  const actual = panel.querySelector("[data-modelo-actual]");
+  const valor = panel.querySelector("[data-modelo-valor]");
+  const esfuerzo = panel.querySelector("[data-esfuerzo-agente]");
+  const opciones = Array.from(panel.querySelectorAll("[data-modelo]"));
+  const vacio = panel.querySelector("[data-modelos-vacio]");
+
+  function filtrar() {
+    const consulta = busqueda.value.trim().toLowerCase();
+    opciones.forEach((opcion) => {
+      opcion.hidden = !opcion.textContent.toLowerCase().includes(consulta);
+    });
+    vacio.hidden = opciones.some((opcion) => !opcion.hidden);
+  }
+
+  busqueda.addEventListener("input", filtrar);
+  selector.addEventListener("toggle", () => {
+    if (selector.open) {
+      busqueda.value = "";
+      filtrar();
+      busqueda.focus();
     }
   });
+  selector.addEventListener("keydown", (evento) => {
+    if (evento.key === "Escape" && selector.open) {
+      evento.preventDefault();
+      evento.stopPropagation();
+      selector.open = false;
+      resumen.focus();
+    }
+  });
+
+  opciones.forEach((opcion) => opcion.addEventListener("click", () => {
+    const modelo = opcion.dataset.modelo;
+    const anterior = esfuerzo.value;
+    const niveles = opcion.dataset.esfuerzos.split(",").filter(Boolean);
+    valor.value = modelo;
+    actual.textContent = opcion.firstChild.textContent.trim();
+    opciones.forEach((item) => item.setAttribute("aria-pressed", String(item === opcion)));
+
+    const nivelesUI = niveles.map((nivel) => new Option(nivel === "none" ? "Sin razonamiento" : nivel, nivel));
+    if (modelo === "recomendado") {
+      const etiqueta = niveles.length && esfuerzo.dataset.recomendado
+        ? "Heredado · " + esfuerzo.dataset.recomendado : "Heredado";
+      nivelesUI.unshift(new Option(etiqueta, "heredado"));
+    }
+    esfuerzo.replaceChildren(...nivelesUI);
+    esfuerzo.disabled = niveles.length === 0 || (niveles.length === 1 && niveles[0] === "none");
+    if (!esfuerzo.disabled && nivelesUI.some((nivel) => nivel.value === anterior)) esfuerzo.value = anterior;
+    selector.open = false;
+    resumen.focus();
+  }));
 });

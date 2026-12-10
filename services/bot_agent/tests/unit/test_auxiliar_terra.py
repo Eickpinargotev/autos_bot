@@ -269,14 +269,41 @@ def test_rag_y_recordatorios_leen_preferencias_distintas_por_proyecto(monkeypatc
     }
     monkeypatch.setattr(
         instrucciones_repository, "modelo_configurado",
-        lambda tipo: elecciones.get((proyecto_actual(), tipo)),
+        lambda tipo, recomendado: elecciones.get((proyecto_actual(), tipo)),
     )
 
     with ambito_proyecto(1):
-        assert configuracion_rag() == ("gpt-5.4-mini", {"reasoning_effort": "low"})
+        assert configuracion_rag() == ("gpt-5.4-mini", {"usar_responses": True, "reasoning_effort": "low"})
         assert configuracion_recordatorios()[0] == "gpt-6.1-terra"
         elecciones[(1, "rag")] = ("gpt-5.4-mini", "high")
         assert configuracion_rag()[1]["reasoning_effort"] == "high"
     with ambito_proyecto(2):
         assert configuracion_rag()[0] == "gpt-6.1-terra"
-        assert configuracion_recordatorios() == ("gpt-5.4-mini", {"reasoning_effort": "medium"})
+        assert configuracion_recordatorios() == ("gpt-5.4-mini", {"usar_responses": True, "reasoning_effort": "medium"})
+
+def test_rag_y_recordatorios_usan_responses_y_conservan_el_esquema(terra, monkeypatch):
+    resolver = unified_agent.instrucciones_repository
+    monkeypatch.setattr(resolver, "modelo_configurado", lambda tipo, recomendado:
+                        ("gpt-6.2-sol", "low") if tipo == "rag" else ("gpt-6-luna", "none"))
+    servicio = RagService.__new__(RagService)
+    servicio.client = object()
+    servicio.openai = MagicMock()
+    servicio.sync_if_needed = MagicMock()
+    servicio.search = MagicMock(return_value=[{"text": "Información", "score": 0.9}])
+    servicio.openai.responses.create.return_value = SimpleNamespace(
+        status="completed", usage=None,
+        output_text=json.dumps({"has_answer": True, "answer": "Respuesta respaldada"}),
+    )
+    assert servicio.answer_question("Pregunta", client_id="506", canal="whatsapp").has_answer
+    peticion = servicio.openai.responses.create.call_args.kwargs
+    assert peticion["model"] == "gpt-6.2-sol"
+    assert peticion["reasoning"] == {"effort": "low"}
+    assert peticion["text"]["format"]["name"] == "rag_answer"
+    crear = MagicMock(return_value=SimpleNamespace(
+        status="completed", usage=None,
+        output_text=json.dumps({"send": True, "message": "¿Desea continuar?"}),
+    ))
+    monkeypatch.setattr(unified_agent.client.responses, "create", crear)
+    assert unified_agent.FollowupAgent().decide(ConversationState(), "506", "whatsapp").send
+    assert crear.call_args.kwargs["model"] == "gpt-6-luna"
+    assert crear.call_args.kwargs["text"]["format"]["name"] == "followup_decision"

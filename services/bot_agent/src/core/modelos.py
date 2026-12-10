@@ -24,7 +24,8 @@ from src.core.config import settings
 FAMILIAS_SIN_TEMPERATURE = ("gpt-6.1-sol", "gpt-5.6", "gpt-5.5", "o1", "o3", "o4")
 
 # Modelos que aceptan `reasoning_effort`. Enviarlo a un gpt-4o lo hace fallar.
-FAMILIAS_CON_RAZONAMIENTO = ("gpt-6.1-sol", "gpt-6.1-terra", "gpt-5")
+FAMILIAS_CON_RAZONAMIENTO = ("gpt-6", "gpt-5")
+MODELOS_CON_RAZONAMIENTO_OBLIGATORIO = ("gpt-6.1-sol", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6-astra")
 
 
 def acepta_temperature(modelo: str) -> bool:
@@ -56,7 +57,7 @@ def kwargs_de_decision(modelo: str, *, reasoning_effort: str | None = None) -> d
         extra["temperature"] = 0
     # Sol no admite none ni minimal. Incluso con la configuración histórica,
     # usamos low explícitamente para evitar errores y el default medium.
-    if str(modelo or "").startswith("gpt-6.1-sol") and esfuerzo in ("", "none", "minimal"):
+    if nombre.startswith(MODELOS_CON_RAZONAMIENTO_OBLIGATORIO) and esfuerzo in ("", "none", "minimal"):
         esfuerzo = "low"
     if esfuerzo and acepta_razonamiento(modelo):
         extra["reasoning_effort"] = esfuerzo
@@ -82,11 +83,15 @@ def _configuracion_independiente(modelo: str, esfuerzo: str) -> tuple[str, dict]
 def _configuracion_del_proyecto(tipo: str, modelo: str, esfuerzo: str) -> tuple[str, dict]:
     from src.infrastructure.repositories.instrucciones_repository import modelo_configurado
 
-    configurado = modelo_configurado(tipo)
+    recomendado = modelo.strip() or settings.OPENAI_MODEL_AUXILIAR
+    configurado = modelo_configurado(tipo, recomendado)
     if configurado:
         modelo, esfuerzo = configurado
-        return modelo, kwargs_de_decision(modelo, reasoning_effort=esfuerzo)
-    return _configuracion_independiente(modelo, esfuerzo)
+        return modelo, {"usar_responses": True, **kwargs_de_decision(modelo, reasoning_effort=esfuerzo)}
+    modelo, kwargs = _configuracion_independiente(modelo, esfuerzo)
+    if modelo.startswith(("gpt-6.2-", "gpt-6-", "gpt-5.5-pro", "gpt-5.6")):
+        kwargs["usar_responses"] = True
+    return modelo, kwargs
 
 
 def configuracion_rag() -> tuple[str, dict]:
@@ -99,3 +104,27 @@ def configuracion_recordatorios() -> tuple[str, dict]:
     return _configuracion_del_proyecto(
         "recordatorio", settings.OPENAI_MODEL_RECORDATORIOS, settings.OPENAI_REASONING_EFFORT_RECORDATORIOS,
     )
+
+
+def parametros_responses(model_kwargs: dict) -> dict:
+    esfuerzo = model_kwargs.get("reasoning_effort")
+    return {"reasoning": {"effort": esfuerzo}} if esfuerzo else {}
+
+
+def llamar_json(cliente, modelo: str, mensajes: list, formato: dict, model_kwargs: dict):
+    """Envía un esquema estricto por el endpoint correspondiente y devuelve su traza."""
+    kwargs = dict(model_kwargs)
+    if kwargs.pop("usar_responses", False):
+        peticion = {
+            "input": mensajes,
+            "text": {"format": {"type": "json_schema", **formato["json_schema"]}},
+            "store": False,
+            **parametros_responses(kwargs),
+        }
+        respuesta = cliente.responses.create(model=modelo, **peticion)
+        contenido = respuesta.output_text if respuesta.status == "completed" else ""
+    else:
+        peticion = {"messages": mensajes, "response_format": formato, **kwargs}
+        respuesta = cliente.chat.completions.create(model=modelo, **peticion)
+        contenido = respuesta.choices[0].message.content
+    return respuesta, contenido, peticion

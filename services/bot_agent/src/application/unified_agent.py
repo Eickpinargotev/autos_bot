@@ -19,7 +19,8 @@ from src.application.runtime_context import datos_publicidad, publicidad_ya_aten
 from src.infrastructure.repositories import clientes_whatsapp_repo
 from src.core.config import settings
 from src.core.consultas_rag import MAX_CONSULTAS_RAG, MAX_LARGO_CONSULTA, normalizar_consultas
-from src.core.modelos import configuracion_recordatorios, kwargs_de_decision
+from src.core.modelos import (configuracion_recordatorios, kwargs_de_decision,
+                              llamar_json, parametros_responses)
 from src.core.prompts import (
     AGENT_COMMON_CONTRACT,
     AREA_PROMPT_BODIES,
@@ -259,20 +260,21 @@ class _DecisionAgent:
             tools = self._herramientas()
             if not puede_invitar:
                 tools = [h for h in tools if h["function"]["name"] != "invitacion_ciudad"]
-            configurado = instrucciones_repository.modelo_configurado(self.role.lower())
+            configurado = instrucciones_repository.modelo_configurado(self.role.lower(), modelo)
             if configurado:
                 modelo, esfuerzo = configurado
                 input_data["model"] = modelo
             model_kwargs = kwargs_de_decision(modelo, reasoning_effort=esfuerzo)
             request = {"tool_choice": "required", "parallel_tool_calls": False}
-            # GPT-6.1 Sol combina razonamiento y funciones en Responses.
-            uses_responses = modelo.startswith("gpt-6.1-sol")
+            uses_responses = bool(configurado) or modelo.startswith(
+                ("gpt-6", "gpt-5.6", "gpt-5.5-pro", "gpt-5.4-pro", "gpt-5.2-pro")
+            )
             if uses_responses:
                 request.update(
                     input=messages,
                     tools=[{"type": tool["type"], **tool["function"]} for tool in tools],
-                    reasoning={"effort": model_kwargs["reasoning_effort"]},
                     store=False,
+                    **parametros_responses(model_kwargs),
                 )
                 response = client.responses.create(model=modelo, **request)
             else:
@@ -490,14 +492,12 @@ class FollowupAgent:
                     "Eres parte del equipo de atención del negocio.",
                 )
             prompt = f"{contrato}\n{body}"
-            completion = client.chat.completions.create(
-                model=modelo,
-                response_format=FOLLOWUP_RESPONSE_FORMAT,
-                messages=[
-                    {"role": "system", "content": prompt},
-                    {"role": "user", "content": json.dumps(turn_data, ensure_ascii=False)},
-                ],
-                **model_kwargs,
+            mensajes = [
+                {"role": "system", "content": prompt},
+                {"role": "user", "content": json.dumps(turn_data, ensure_ascii=False)},
+            ]
+            completion, contenido, peticion = llamar_json(
+                client, modelo, mensajes, FOLLOWUP_RESPONSE_FORMAT, model_kwargs,
             )
             seguimiento_service.registrar_uso_llm(
                 client_id,
@@ -506,19 +506,12 @@ class FollowupAgent:
                 origen="recordatorio",
                 modelo=modelo,
             )
-            data = json.loads(completion.choices[0].message.content or "{}")
+            data = json.loads(contenido or "{}")
             message = str(data.get("message") or "").strip()
             decision = FollowupDecision(send=bool(data.get("send")) and bool(message), message=message)
             _record_model_trace(
                 client_id=client_id, canal=canal, agent="FOLLOWUP", model=modelo,
-                request={
-                    "messages": [
-                        {"role": "system", "content": prompt},
-                        {"role": "user", "content": json.dumps(turn_data, ensure_ascii=False)},
-                    ],
-                    "response_format": FOLLOWUP_RESPONSE_FORMAT,
-                    **model_kwargs,
-                },
+                request=peticion,
                 response=data, usage=getattr(completion, "usage", None),
                 duration_ms=ToolCallLogger._duration_ms(started),
             )

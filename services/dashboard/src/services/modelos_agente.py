@@ -5,6 +5,7 @@ import os
 from src.db import pool
 
 RECOMENDADO = "recomendado"
+HEREDADO = "heredado"
 
 
 def _familia(tipo: str) -> str:
@@ -34,7 +35,8 @@ def recomendado(tipo: str) -> tuple[str, str]:
 
 def para_panel(proyecto_id: int, tipos) -> dict:
     opciones = pool.consultar(
-        "SELECT familia, modelo, esfuerzos FROM opciones_modelo_agente ORDER BY modelo"
+        "SELECT familia, modelo, esfuerzos, retiro FROM opciones_modelo_agente "
+        "WHERE retiro IS NULL OR retiro > CURRENT_DATE ORDER BY modelo DESC"
     )
     configurados = {
         fila["tipo"]: fila
@@ -54,28 +56,34 @@ def para_panel(proyecto_id: int, tipos) -> dict:
 
 
 def guardar(cursor, proyecto_id: int, tipo: str, modelo: str, esfuerzo: str | None) -> bool:
-    if modelo == RECOMENDADO:
+    heredar_modelo = modelo == RECOMENDADO
+    if heredar_modelo and esfuerzo in (None, HEREDADO):
         cursor.execute(
             "DELETE FROM proyecto_modelos_agente WHERE proyecto_id = %s AND tipo = %s",
             (proyecto_id, tipo),
         )
-    else:
-        cursor.execute(
-            "SELECT esfuerzos FROM opciones_modelo_agente WHERE familia = %s AND modelo = %s",
-            (_familia(tipo), modelo),
-        )
-        opcion = cursor.fetchone()
-        if not opcion or esfuerzo not in opcion["esfuerzos"]:
-            raise ValueError("Selecciona un modelo y un nivel de razonamiento compatibles.")
-        cursor.execute(
-            """
-            INSERT INTO proyecto_modelos_agente (proyecto_id, tipo, modelo, esfuerzo)
-            VALUES (%s, %s, %s, %s)
-            ON CONFLICT (proyecto_id, tipo) DO UPDATE
-                SET modelo = EXCLUDED.modelo, esfuerzo = EXCLUDED.esfuerzo
-                WHERE (proyecto_modelos_agente.modelo, proyecto_modelos_agente.esfuerzo)
-                   IS DISTINCT FROM (EXCLUDED.modelo, EXCLUDED.esfuerzo)
-            """,
-            (proyecto_id, tipo, modelo, esfuerzo),
-        )
+        return bool(cursor.rowcount)
+
+    efectivo = recomendado(tipo)[0] if heredar_modelo else modelo
+    cursor.execute(
+        "SELECT esfuerzos FROM opciones_modelo_agente WHERE familia = %s AND modelo = %s "
+        "AND (retiro IS NULL OR retiro > CURRENT_DATE)",
+        (_familia(tipo), efectivo),
+    )
+    opcion = cursor.fetchone()
+    if opcion and opcion["esfuerzos"] == ["none"] and esfuerzo is None:
+        esfuerzo = "none"
+    if not opcion or esfuerzo not in opcion["esfuerzos"]:
+        raise ValueError("Selecciona un modelo y un nivel de razonamiento compatibles.")
+    cursor.execute(
+        """
+        INSERT INTO proyecto_modelos_agente (proyecto_id, tipo, modelo, esfuerzo)
+        VALUES (%s, %s, %s, %s)
+        ON CONFLICT (proyecto_id, tipo) DO UPDATE
+            SET modelo = EXCLUDED.modelo, esfuerzo = EXCLUDED.esfuerzo
+            WHERE (proyecto_modelos_agente.modelo, proyecto_modelos_agente.esfuerzo)
+               IS DISTINCT FROM (EXCLUDED.modelo, EXCLUDED.esfuerzo)
+        """,
+        (proyecto_id, tipo, None if heredar_modelo else modelo, esfuerzo),
+    )
     return bool(cursor.rowcount)

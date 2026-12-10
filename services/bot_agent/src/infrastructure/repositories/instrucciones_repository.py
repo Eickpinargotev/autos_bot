@@ -156,21 +156,23 @@ def textos_recordatorios_publicidad() -> list[str]:
             for i, original in enumerate(TEXTOS_PUBLICIDAD_ORIGINALES, 1)]
 
 
-def modelo_configurado(tipo: str) -> tuple[str, str] | None:
+def modelo_configurado(tipo: str, recomendado: str) -> tuple[str, str] | None:
     proyecto_id = proyecto_actual()
     if not proyecto_id:
         return None
     try:
         fila = consultar_uno(
             """
-            SELECT p.modelo, p.esfuerzo
+            SELECT o.modelo, p.esfuerzo
             FROM proyecto_modelos_agente p
-            JOIN opciones_modelo_agente o ON o.familia = p.familia AND o.modelo = p.modelo
+            JOIN opciones_modelo_agente o
+              ON o.familia = p.familia AND o.modelo = COALESCE(p.modelo, %s)
             WHERE p.proyecto_id = %s AND p.tipo = %s AND p.esfuerzo = ANY(o.esfuerzos)
+              AND (o.retiro IS NULL OR o.retiro > CURRENT_DATE)
             """,
-            (proyecto_id, tipo),
+            (recomendado, proyecto_id, tipo),
         )
-    except UndefinedTable:
+    except (UndefinedTable, UndefinedColumn):
         # El dashboard puede estar aplicando migraciones al arrancar.
         return None
     return (fila["modelo"], fila["esfuerzo"]) if fila else None

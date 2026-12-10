@@ -1598,3 +1598,16 @@ dialog.editor-fragmento[open] {
 .costos-historico-modelos { margin-top: 10px; font-size: .875rem; color: var(--suave); }
 .costos-historico-modelos summary { cursor: pointer; }
 .costos-historico-modelos ul { margin-block: 8px 0; padding-inline-start: 24px; overflow-wrap: anywhere; }
+
+.modelo-agente { align-items: flex-start; gap: .8rem; margin-bottom: 1rem; }
+.modelo-agente > div { flex: 1 1 15rem; min-width: 0; }
+.modelo-agente label, .modelo-agente > div > span { display: block; margin-bottom: .35rem; }
+.modelo-agente select { width: 100%; }
+.selector-modelo summary { cursor: pointer; border: 1px solid var(--borde); padding: .65rem .8rem; border-radius: .65rem; }
+.selector-modelo-panel { border: 1px solid var(--borde); border-radius: .65rem; padding: .45rem; margin-top: .25rem; }
+.selector-modelo-panel input { width: 100%; }
+.selector-modelo-lista { max-height: 13rem; overflow-y: auto; margin-top: .25rem; }
+.selector-modelo-lista button { display: flex; justify-content: space-between; width: 100%; text-align: left; padding: .45rem .55rem; }
+.selector-modelo-lista button[hidden] { display: none; }
+.selector-modelo-lista button[aria-pressed="true"] { outline: 1px solid currentColor; outline-offset: -1px; }
+.selector-modelo-lista small { margin-left: .5rem; opacity: .75; }

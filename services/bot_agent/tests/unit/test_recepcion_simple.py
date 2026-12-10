@@ -26,7 +26,7 @@ def test_respuesta_usa_solo_prompt_del_proyecto_y_conserva_historial(monkeypatch
     prompt = "Eres la recepción de Clínica dental."
     eleccion = None
     monkeypatch.setattr(unified_agent.instrucciones_repository, "modelo_configurado",
-                        lambda tipo: eleccion if tipo == "supervisor" else None)
+                        lambda tipo, recomendado: eleccion if tipo == "supervisor" else None)
     monkeypatch.setattr(unified_agent.settings, "OPENAI_API_KEY", "test")
     monkeypatch.setattr(unified_agent.SupervisorAgent, "modelo", "gpt-5.4-mini")
     monkeypatch.setattr(unified_agent.instrucciones_repository, "activas", lambda tipo: prompt if tipo == "supervisor" else "")
@@ -66,6 +66,15 @@ def test_respuesta_usa_solo_prompt_del_proyecto_y_conserva_historial(monkeypatch
     assert segunda["model"] == "gpt-6.1-sol"
     assert segunda["reasoning"] == {"effort": "low"}
     assert segunda["input"][0]["content"] == peticion["messages"][0]["content"]
+
+    eleccion = ("gpt-4.1", "none")
+    agente = unified_agent.SupervisorAgent().en_proyecto({}, rag=False, neutro=True, publicidad=False)
+    estado = ConversationStateRepo.get(CANAL, CONTACTO)
+    agente.decide("¿Cuándo atienden?", estado, CONTACTO, CANAL)
+    sin_razonamiento = responses.create.call_args.kwargs
+    assert sin_razonamiento["model"] == "gpt-4.1"
+    assert "reasoning" not in sin_razonamiento
+
 
 
 def test_mensaje_de_anuncio_se_atiende_sin_iniciar_publicidad():

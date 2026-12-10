@@ -198,33 +198,51 @@
       <form method="post" action="/agente/prompts/{{ tipo }}" class="formulario-prompt">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         {% set configuracion = modelos[tipo] %}
-        {% set actual = configuracion.actual %}
-        <div class="linea modelo-agente">
+        {% set actual = configuracion.actual or {} %}
+        {% set elegido = configuracion.opciones | selectattr('modelo', 'equalto', actual.get('modelo')) | first | default(none) %}
+        {% set recomendado = configuracion.opciones | selectattr('modelo', 'equalto', configuracion.recomendado[0]) | first | default(none) %}
+        {% set niveles_recomendado = (recomendado.esfuerzos if recomendado and recomendado.esfuerzos != ['none'] else []) %}
+        {% set niveles = elegido.esfuerzos if elegido else niveles_recomendado %}
+        {% set nivel = actual.get('esfuerzo') %}
+        <div class="linea modelo-agente" data-configuracion-modelo>
           <div>
-            <label for="modelo-{{ tipo }}">Modelo</label>
-            <select id="modelo-{{ tipo }}" name="modelo" data-modelo-agente>
-              <option value="recomendado" data-esfuerzos="" {% if not actual %}selected{% endif %}>
-                Usar recomendado ({{ configuracion.recomendado[0] }}{% if configuracion.recomendado[1] %}, {{ configuracion.recomendado[1] }}{% endif %})
-              </option>
-              {% for opcion in configuracion.opciones %}
-              <option value="{{ opcion.modelo }}" data-esfuerzos="{{ opcion.esfuerzos | join(',') }}"
-                      {% if actual and actual.modelo == opcion.modelo %}selected{% endif %}>{{ opcion.modelo }}</option>
-              {% endfor %}
-            </select>
+            <span id="modelo-label-{{ tipo }}">Modelo</span>
+            <input type="hidden" name="modelo" value="{{ elegido.modelo if elegido else 'recomendado' }}" data-modelo-valor>
+            <details class="selector-modelo" data-selector-modelo>
+              <summary aria-labelledby="modelo-label-{{ tipo }} modelo-actual-{{ tipo }}">
+                <span id="modelo-actual-{{ tipo }}" data-modelo-actual>{{ elegido.modelo if elegido else 'Usar recomendado · ' ~ configuracion.recomendado[0] }}</span>
+              </summary>
+              <div class="selector-modelo-panel">
+                <input type="search" aria-label="Buscar modelo" placeholder="Buscar modelo…" data-buscar-modelo>
+                <div class="selector-modelo-lista" aria-label="Modelos disponibles">
+                  <button type="button" data-modelo="recomendado"
+                          data-esfuerzos="{{ niveles_recomendado | join(',') }}"
+                          aria-pressed="{{ 'false' if elegido else 'true' }}">
+                    Usar recomendado · {{ configuracion.recomendado[0] }}
+                  </button>
+                  {% for opcion in configuracion.opciones %}
+                  <button type="button" data-modelo="{{ opcion.modelo }}"
+                          data-esfuerzos="{{ opcion.esfuerzos | join(',') }}"
+                          aria-pressed="{{ 'true' if elegido and elegido.modelo == opcion.modelo else 'false' }}">
+                    {{ opcion.modelo }}{% if opcion.retiro %}<small>Hasta {{ opcion.retiro.strftime('%d/%m/%Y') }}</small>{% endif %}
+                  </button>
+                  {% endfor %}
+                </div>
+                <p class="sub" data-modelos-vacio hidden>Sin resultados.</p>
+              </div>
+            </details>
           </div>
           <div>
             <label for="esfuerzo-{{ tipo }}">Nivel de razonamiento</label>
             <select id="esfuerzo-{{ tipo }}" name="esfuerzo" data-esfuerzo-agente
-                    {% if not actual %}disabled{% endif %}>
-              {% if actual %}
-                {% for opcion in configuracion.opciones if opcion.modelo == actual.modelo %}
-                  {% for nivel in opcion.esfuerzos %}
-                    <option value="{{ nivel }}" {% if nivel == actual.esfuerzo %}selected{% endif %}>{{ nivel }}</option>
-                  {% endfor %}
-                {% endfor %}
-              {% else %}
-                <option value="">Heredado</option>
+                    data-recomendado="{{ configuracion.recomendado[1] }}"
+                    {% if niveles == ['none'] or not niveles %}disabled{% endif %}>
+              {% if not elegido %}
+                <option value="heredado">Heredado{% if configuracion.recomendado[1] and niveles %} · {{ configuracion.recomendado[1] }}{% endif %}</option>
               {% endif %}
+              {% for esfuerzo in niveles %}
+                <option value="{{ esfuerzo }}" {% if esfuerzo == nivel %}selected{% endif %}>{{ 'Sin razonamiento' if esfuerzo == 'none' else esfuerzo }}</option>
+              {% endfor %}
             </select>
           </div>
         </div>
