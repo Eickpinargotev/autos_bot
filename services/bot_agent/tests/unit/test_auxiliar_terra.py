@@ -166,31 +166,38 @@ def test_sin_variables_nuevas_conserva_configuracion_anterior(terra, monkeypatch
     assert resolver() == ("gpt-6.1-sol", {"reasoning_effort": "low"})
 
 
-def test_busquedas_separadas_conservan_chunks_de_cada_servicio_y_deduplican(terra):
+def test_busca_por_pregunta_y_completa_solo_la_pendiente_con_fragmentos_nuevos(terra):
     service = RagService.__new__(RagService)
     service.client = object()
     service.openai = MagicMock()
     service.sync_if_needed = MagicMock()
-    service.search = MagicMock(side_effect=[
-        [{"external_id": "dictamen", "text": "Dictamen: 22800", "score": .9},
-         {"external_id": "compartido", "text": "Información común", "score": .6}],
-        [{"external_id": "cita", "text": "Gestión de cita", "score": .7},
-         {"external_id": "compartido", "text": "Información común", "score": .8}],
-    ])
-    service.openai.chat.completions.create.return_value = _completion({
-        "has_answer": True, "answer": "El dictamen cuesta 22800. El costo de la cita requiere revisión.",
-        "unanswered_queries": ["Costo de gestionar la cita A2"],
-    })
-    result = service.answer_question("Total de cita y dictamen", client_id="506", canal="whatsapp",
-                                    search_queries=["Costo dictamen", "Costo cita A2", "  COSTO DICTAMEN  "])
-    assert [c.args[0] for c in service.search.call_args_list] == ["Costo dictamen", "Costo cita A2"]
-    assert {f["source_id"] for f in result.sources} == {"dictamen", "cita", "compartido"}
-    assert len(result.sources) == 3
-    assert next(f for f in result.sources if f["source_id"] == "compartido")["score"] == .8
-    assert result.unanswered_queries == ["Costo de gestionar la cita A2"]
-    assert result.has_answer
-    prompt = service.openai.chat.completions.create.call_args.kwargs["messages"][1]["content"]
-    assert '"retrieval_queries": ["Costo dictamen", "Costo cita A2"]' in prompt
+    costo = [{"external_id": f"costo-{i}", "text": f"TEXTO COSTO {i}"} for i in range(3)]
+    horario = [{"external_id": "horario", "text": "TEXTO HORARIO"}]
+    segunda = [{"external_id": f"nuevo-{i}", "text": f"TEXTO NUEVO {i}"} for i in range(3)]
+    service.search = MagicMock(side_effect=[horario, costo, [costo[0], *segunda]])
+    generar = service.openai.chat.completions.create
+    generar.side_effect = [
+        _completion({"has_answer": True, "answer": "El alquiler es el lunes."}),
+        _completion({"has_answer": False, "unanswered_queries": ["Precio del alquiler"]}),
+        _completion({"has_answer": True, "answer": "El alquiler cuesta $20."}),
+    ]
+    result = service.answer_question(
+        "¿Cuándo es el alquiler y qué precio tiene?",
+        search_queries=["Horario del alquiler", "Precio del alquiler"],
+    )
+    assert [c.args[0] for c in service.search.call_args_list] == [
+        "Horario del alquiler", "Precio del alquiler", "Precio del alquiler",
+    ]
+    assert service.search.call_args.kwargs["excluir"] == {x["external_id"] for x in costo}
+    assert result.answer == "El alquiler es el lunes.\n\nEl alquiler cuesta $20."
+    assert not result.unanswered_queries
+    assert [f["source_id"] for f in result.sources] == ["horario", *(f["external_id"] for f in segunda)]
+    assert generar.call_count == 3
+    prompt = generar.call_args.kwargs["messages"][1]["content"]
+    assert "TEXTO COSTO" not in prompt
+    assert "TEXTO HORARIO" not in prompt
+    assert "El alquiler es el lunes." not in prompt
+    assert "TEXTO NUEVO 0" in prompt and "TEXTO NUEVO 2" in prompt
 
 
 def test_busquedas_sin_resultados_no_inventan_respuesta_ni_llaman_modelo(terra):
@@ -201,7 +208,8 @@ def test_busquedas_sin_resultados_no_inventan_respuesta_ni_llaman_modelo(terra):
     service.search = MagicMock(return_value=[])
     result = service.answer_question("Consulta", search_queries=["Dictamen", "Cita"])
     assert not result.has_answer
-    assert service.search.call_count == 2
+    assert [c.args[0] for c in service.search.call_args_list] == ["Dictamen", "Cita", "Dictamen", "Cita"]
+    assert result.unanswered_queries == ["Dictamen", "Cita"]
     service.openai.chat.completions.create.assert_not_called()
 
 
@@ -224,6 +232,7 @@ def test_rag_rechaza_consulta_anterior_aunque_haya_resultados(terra, encontrados
     assert not result.has_answer
     assert result.answer == ""
     assert result.unanswered_queries == []
+    service.search.assert_called_once()
     llamada = service.openai.chat.completions.create.call_args.kwargs
     assert "una duda antigua" in llamada["messages"][0]["content"]
     assert "¿Me pasó el manual para estudiar?" in llamada["messages"][1]["content"]
@@ -240,22 +249,29 @@ def test_limites_de_consultas_estructuradas_y_compatibilidad():
     assert decision.rag_queries == ["Costo dictamen", "Costo cita"]
 
 
-def test_busqueda_vacia_de_un_servicio_no_descarta_el_resultado_del_otro(terra):
+@pytest.mark.parametrize("hay_candidatos", [False, True])
+def test_segundo_intento_sin_respaldo_conserva_respuesta_de_otra_pregunta(terra, hay_candidatos):
     service = RagService.__new__(RagService)
     service.client = object()
     service.openai = MagicMock()
     service.sync_if_needed = MagicMock()
-    service.search = MagicMock(side_effect=[[], [{"text": "Dato del segundo servicio", "score": .8}]])
-    service.openai.chat.completions.create.return_value = _completion({
-        "has_answer": True, "answer": "Dato confirmado del segundo servicio.",
-        "unanswered_queries": ["Costo del primer servicio"],
-    })
-    result = service.answer_question("Ambos servicios", search_queries=["Primer servicio", "Segundo servicio"])
-    assert result.has_answer and len(result.sources) == 1
+    service.search = MagicMock(side_effect=[
+        [{"external_id": "primero", "text": "Dato no concluyente", "score": .7}],
+        [{"external_id": "confirmado", "text": "Dato del segundo servicio", "score": .8}],
+        [{"external_id": "nuevo", "text": "Otro dato no concluyente", "score": .6}] if hay_candidatos else [],
+    ])
+    service.openai.chat.completions.create.side_effect = [
+        _completion({"has_answer": False, "answer": ""}),
+        _completion({"has_answer": True, "answer": "Dato confirmado del segundo servicio."}),
+        _completion({"has_answer": False, "answer": ""}),
+    ]
+    result = service.answer_question("Ambos servicios", search_queries=["Costo del primer servicio", "Segundo servicio"])
+    assert result.has_answer and result.answer == "Dato confirmado del segundo servicio."
+    assert [source["source_id"] for source in result.sources] == ["confirmado"]
     assert result.unanswered_queries == ["Costo del primer servicio"]
-    assert service.search.call_count == 2
-    prompt = service.openai.chat.completions.create.call_args.kwargs["messages"][1]["content"]
-    assert '"consultas_especificas": ["Primer servicio", "Segundo servicio"]' in prompt
+    assert service.search.call_count == 3
+    assert service.search.call_args.kwargs["excluir"] == {"primero"}
+    assert service.openai.chat.completions.create.call_count == (3 if hay_candidatos else 2)
 
 
 def test_rag_y_recordatorios_leen_preferencias_distintas_por_proyecto(monkeypatch, terra):
@@ -307,3 +323,23 @@ def test_rag_y_recordatorios_usan_responses_y_conservan_el_esquema(terra, monkey
     assert unified_agent.FollowupAgent().decide(ConversationState(), "506", "whatsapp").send
     assert crear.call_args.kwargs["model"] == "gpt-6-luna"
     assert crear.call_args.kwargs["text"]["format"]["name"] == "followup_decision"
+
+def test_busqueda_qdrant_excluye_ids_y_mantiene_el_ambito_de_proyecto():
+    from qdrant_client import QdrantClient
+    from qdrant_client.models import Distance, PointStruct, VectorParams
+    from src.application.project_context import ambito_proyecto
+
+    service = RagService.__new__(RagService)
+    service.client = QdrantClient(":memory:")
+    service.embed = MagicMock(return_value=[[1.0, 0.0]])
+    service.client.create_collection(service.collection_name, vectors_config=VectorParams(size=2, distance=Distance.COSINE))
+    service.client.upsert(service.collection_name, [
+        PointStruct(id=i, vector=[1.0, i / 10], payload={"external_id": str(i), "proyecto_id": 2 if i == 0 else 1})
+        for i in range(7)
+    ])
+    with ambito_proyecto(1):
+        primera = service.search("Consulta")
+        ids = {chunk["external_id"] for chunk in primera}
+        segunda = service.search("Consulta", excluir=ids)
+    assert ids == {"1", "2", "3"}
+    assert {chunk["external_id"] for chunk in segunda} == {"4", "5", "6"}

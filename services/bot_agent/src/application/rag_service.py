@@ -44,8 +44,8 @@ Reglas:
 RAG_CONTRATO = """Devuelve JSON estricto. Aplica estas reglas antes de las instrucciones comerciales.
 - Si hay mensaje actual, comprueba si la consulta que formuló el agente corresponde a una duda informativa de ese mensaje. Usa el historial para resolver referencias; una duda antigua solo cuenta si el cliente vuelve a plantearla o la retoma de forma implícita.
 - Si la consulta no corresponde al mensaje actual, o el mensaje solo saluda, agradece o informa el estado de un trámite, devuelve query_matches_message=false, has_answer=false, answer="" y unanswered_queries=[].
-- Cuando hay varias dudas, evalúa por separado cuáles siguen vigentes. Responde las que tengan respaldo y lista en unanswered_queries únicamente las dudas vigentes que quedaron sin respaldo.
-- has_answer=true exige que answer incluya una respuesta de fondo a por lo menos una duda informativa y que la base de conocimiento respalde esa respuesta. Un saludo, una despedida o una pregunta aclaratoria no cuentan. Si ninguna duda tiene respaldo, devuelve has_answer=false y answer=""."""
+- Evalúa únicamente la consulta informativa de esta llamada. Si el cliente planteó otras dudas, se resolverán por separado. No respondas esas otras dudas ni las incluyas en unanswered_queries.
+- has_answer=true exige que answer incluya una respuesta de fondo a la consulta de esta llamada y que la base de conocimiento la respalde. Un saludo, una despedida o una pregunta aclaratoria no cuentan. Si ninguna duda tiene respaldo, devuelve has_answer=false y answer=""."""
 
 
 # Structured Outputs (json_schema estricto): OpenAI garantiza la forma exacta
@@ -148,53 +148,91 @@ class RagService:
         else:
             self.sync_if_needed()
         consultas = normalizar_consultas(search_queries) or [question]
-        encontrados = {}
-        for consulta in consultas:
-            if client_id and canal:
-                recuperados = ToolCallLogger.record(
-                    client_id=client_id, canal=canal, tool_name="rag.search",
-                    input_data={"question": consulta, "limit": 3, "score_threshold": self.score_threshold},
-                    output_mapper=self._search_log_output,
-                    text_mapper=lambda result: f"RAG encontró chunks: {len(result)}",
-                    call=lambda: self.search(consulta),
-                )
-            else:
-                recuperados = self.search(consulta)
-            # Cada búsqueda conserva sus tres resultados. No dejar que los
-            # chunks de un servicio desplacen todos los del otro.
-            for chunk in recuperados:
-                clave = chunk.get("external_id") or chunk.get("text") or json.dumps(chunk, sort_keys=True, default=str)
-                if clave not in encontrados:
-                    encontrados[clave] = {**chunk, "retrieval_queries": [consulta]}
-                else:
-                    previo = encontrados[clave]
-                    origenes = previo["retrieval_queries"] + [consulta]
-                    if float(chunk.get("score") or 0) > float(previo.get("score") or 0):
-                        encontrados[clave] = {**chunk, "retrieval_queries": origenes}
-                    else:
-                        previo["retrieval_queries"] = origenes
-        chunks = list(encontrados.values())
+        historial = conversation_history or []
+
+        def evaluar(consulta, chunks, ronda):
+            return self._evaluar_tanda(
+                consulta, context, last_question, historial,
+                client_id, canal, current_message, chunks, ronda,
+            )
+
+        fuente_publicidad = []
         if publicidad:
-            chunks.insert(0, {
+            fuente_publicidad = [{
                 "external_id": f"publicidad:{publicidad['plantilla']}",
                 "text": "Información de la invitación de este cliente. "
                 "Para consultas sobre esta invitación, usar sus datos específicos.\n"
                 + "\n".join(publicidad["mensajes_de_la_invitacion"]),
-            })
-        # En conversaciones, incluso sin resultados verificamos si corresponde
-        # registrar una pregunta sobre el mensaje actual.
-        if not chunks and not current_message.strip():
-            return RagAnswer(has_answer=False)
+            }]
 
-        pregunta_generacion = question
-        if len(consultas) > 1:
-            # Incluye también las consultas sin resultados como datos: de otro
-            # modo el redactor solo vería el servicio que sí devolvió chunks.
-            pregunta_generacion = json.dumps({
-                "consulta_general": question, "consultas_especificas": consultas,
-            }, ensure_ascii=False)
+        respuestas: dict[str, RagAnswer] = {}
+        pendientes: dict[str, set[str]] = {}
+        for consulta in consultas:
+            primera_tanda = self._buscar_tanda(consulta, client_id, canal, ronda=1)
+            fuentes = [*fuente_publicidad, *primera_tanda]
+            # Incluso sin evidencia, valida que la consulta pertenezca al turno.
+            primera = evaluar(consulta, fuentes, 1) if fuentes or current_message.strip() else RagAnswer(False)
+            respuestas[consulta] = primera
+            if primera.query_matches_message is True and (not primera.has_answer or primera.unanswered_queries):
+                pendientes[consulta] = {str(chunk["external_id"]) for chunk in primera_tanda if chunk.get("external_id")}
+
+        for consulta, excluir in pendientes.items():
+            segunda_tanda = self._buscar_tanda(consulta, client_id, canal, ronda=2, excluir=excluir)
+            if segunda_tanda:
+                segunda = evaluar(consulta, segunda_tanda, 2)
+                if segunda.has_answer:
+                    respuestas[consulta] = segunda
+
+        if len(consultas) == 1:
+            return respuestas[consultas[0]]
+
+        partes = []
+        fuentes = []
+        sin_respuesta = []
+        for consulta, resultado in respuestas.items():
+            if resultado.has_answer:
+                partes.append(resultado.answer)
+                fuentes.extend(resultado.sources)
+            if resultado.query_matches_message is True and (not resultado.has_answer or resultado.unanswered_queries):
+                sin_respuesta.append(consulta)
+
+        estados = [resultado.query_matches_message for resultado in respuestas.values()]
+        return RagAnswer(
+            has_answer=bool(partes),
+            answer="\n\n".join(partes),
+            sources=fuentes,
+            unanswered_queries=sin_respuesta,
+            query_matches_message=True if True in estados else None if None in estados else False,
+        )
+
+    def _buscar_tanda(
+        self, consulta: str, client_id: str, canal: Channel | str,
+        *, ronda: int, excluir: set[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        def buscar():
+            resultados = self.search(consulta, excluir=excluir) if excluir else self.search(consulta)
+            return [
+                chunk for chunk in resultados if str(chunk.get("external_id") or "") not in (excluir or ())
+            ][:3]
+
+        if not client_id or not canal:
+            return buscar()
+        return ToolCallLogger.record(
+            client_id=client_id, canal=canal, tool_name="rag.search",
+            input_data={"question": consulta, "round": ronda, "exclude_ids": sorted(excluir or ()),
+                        "limit": 3, "score_threshold": self.score_threshold},
+            output_mapper=self._search_log_output,
+            text_mapper=lambda result: f"RAG búsqueda {ronda}: {len(result)} chunks",
+            call=buscar,
+        )
+
+    def _evaluar_tanda(
+        self, question: str, context: str, last_question: str, conversation_history: list[dict],
+        client_id: str, canal: Channel | str, current_message: str,
+        chunks: list[dict[str, Any]], ronda: int,
+    ) -> RagAnswer:
         prompt = self._answer_prompt(
-            pregunta_generacion, context, last_question, conversation_history or [], chunks,
+            question, context, last_question, conversation_history, chunks,
             current_message=current_message,
         )
         messages = [
@@ -202,11 +240,14 @@ class RagService:
             {"role": "user", "content": prompt},
         ]
         model_recorded = False
+        modelo = ""
+        peticion = {"messages": messages, "response_format": ANSWER_RESPONSE_FORMAT}
+        started = time.monotonic()
         try:
-            started = time.monotonic()
             # La redacción tiene modelo y esfuerzo propios; la búsqueda de
             # chunks y los embeddings conservan su configuración independiente.
             modelo, model_kwargs = configuracion_rag()
+            peticion.update(model_kwargs)
             completion, contenido, peticion = llamar_json(
                 self.openai, modelo, messages, ANSWER_RESPONSE_FORMAT, model_kwargs,
             )
@@ -240,6 +281,7 @@ class RagService:
                 chunks,
                 result,
                 started,
+                ronda,
             )
             return result
         except Exception as e:
@@ -247,7 +289,7 @@ class RagService:
                 from src.application.unified_agent import _record_model_trace
                 _record_model_trace(
                     client_id=client_id, canal=canal, agent="RAG", model=modelo,
-                    request={"messages": messages, "response_format": ANSWER_RESPONSE_FORMAT, **model_kwargs},
+                    request=peticion,
                     status="error", error=e, duration_ms=ToolCallLogger._duration_ms(started),
                 )
             if client_id and canal:
@@ -259,6 +301,7 @@ class RagService:
                         "question": question,
                         "context": context,
                         "chunk_count": len(chunks),
+                        "round": ronda,
                     },
                     error=e,
                 )
@@ -419,18 +462,21 @@ class RagService:
             points_selector=PointIdsList(points=point_ids),
         )
 
-    def search(self, question: str) -> list[dict[str, Any]]:
+    def search(self, question: str, *, excluir: set[str] | None = None) -> list[dict[str, Any]]:
         try:
             proyecto_id = proyecto_actual()
             if not proyecto_id:
                 return []
             vector = self.embed([question])[0]
-            from qdrant_client.models import FieldCondition, Filter, MatchValue
+            from qdrant_client.models import FieldCondition, Filter, MatchAny, MatchValue
             filtro = Filter(
-                must=[FieldCondition(key="proyecto_id", match=MatchValue(value=proyecto_id))]
+                must=[FieldCondition(key="proyecto_id", match=MatchValue(value=proyecto_id))],
+                must_not=([FieldCondition(key="external_id", match=MatchAny(any=sorted(excluir)))]
+                          if excluir else None),
             )
-            try:
-                result = self.client.query_points(
+            query_points = getattr(self.client, "query_points", None)
+            if query_points:
+                result = query_points(
                     collection_name=self.collection_name,
                     query=vector,
                     query_filter=filtro,
@@ -438,7 +484,7 @@ class RagService:
                     with_payload=True,
                 )
                 points = result.points
-            except Exception:
+            else:
                 points = self.client.search(
                     collection_name=self.collection_name,
                     query_vector=vector,
@@ -606,6 +652,7 @@ Devuelve JSON estricto:
         chunks: list[dict[str, Any]],
         result: RagAnswer,
         started: float,
+        ronda: int,
     ):
         if not client_id or not canal:
             return
@@ -617,6 +664,7 @@ Devuelve JSON estricto:
                 "question": question,
                 "context": context,
                 "chunk_count": len(chunks),
+                "round": ronda,
                 "sources": self._source_summaries(chunks),
             },
             output_data={
