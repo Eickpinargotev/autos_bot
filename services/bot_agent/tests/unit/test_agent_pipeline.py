@@ -16,7 +16,7 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
 os.environ.setdefault("OPENAI_API_KEY", "")
 
 from src.application.agent_pipeline import AgentPipeline
-from src.application.fragment_catalog import get_fragment
+from src.application.fragment_catalog import Fragment, get_fragment
 from src.application.rag_service import RagAnswer
 from src.application.unified_agent import (
     SAFE_CLARIFY_MESSAGE,
@@ -502,25 +502,56 @@ class AgentCloseTests(unittest.TestCase):
 
 
 class AntiLoopTests(unittest.TestCase):
-    def test_repeating_the_same_reply_escalates_to_handoff(self):
-        stored = ConversationState(
-            flow="AGENT",
-            conversation_history=[
-                {"flow": "AGENT", "node": "", "type": "agent_reply", "user": "x", "bot": ["¿Busca licencia, clases o alquiler?"]},
-            ],
-        )
-        decision = AgentDecision(
-            action="reply",
-            messages=["¿Busca licencia, clases o alquiler?"],
-            pending="Qué servicio necesita",
-        )
-        with PipelineHarness(stored, supervisor=decision) as h:
-            result = h.run(text="mmm no sé")
+    def test_texto_repetido_solo_deriva_en_el_tercer_intento(self):
+        mensaje = "¿Busca licencia, clases o alquiler?"
+        decision = AgentDecision(action="reply", messages=[mensaje], pending="Qué servicio necesita")
+        anterior = {"flow": "AGENT", "type": "agent_reply", "bot": [mensaje]}
+
+        with PipelineHarness(ConversationState(conversation_history=[anterior]), supervisor=decision) as h:
+            self.assertEqual(h.run(text="mmm no sé").replies, [mensaje])
+            h.report_mock.assert_not_called()
+            h.block_repo.block_user.assert_not_called()
+            estado_segundo = h.saved_state
+
+        with PipelineHarness(estado_segundo, supervisor=decision) as h:
+            result = h.run(text="todavía tengo dudas")
 
         self.assertEqual(result.replies, [AgentPipeline.HANDOFF_DEFAULT_MESSAGE])
         h.report_mock.assert_called_once()
-        self.assertIn("Anti-bucle", h.report_mock.call_args.kwargs["problema"])
+        self.assertIn("tercera vez", h.report_mock.call_args.kwargs["problema"])
         h.block_repo.block_user.assert_called_once()
+
+    def test_permite_reenviar_fragmento_y_deriva_al_tercero_aunque_cambie_el_saludo(self):
+        codigo = "INFO.DIR"
+        etiqueta = f"[[frag:{codigo}]]"
+        direccion = "Junín 1359"
+        estado = ConversationState(conversation_history=[
+            {"bot": ["Te paso la dirección.", etiqueta]},
+            {"bot": ["[[frag:AGENDA.MAXILOFACIAL]]"]},
+        ])
+        decision = AgentDecision(action="reply", messages=["Claro, acá va.", etiqueta])
+        ruta_catalogo = "src.application.agent_pipeline.allowed_fragments"
+        ruta_fragmento = "src.application.agent_pipeline.get_fragment"
+        with (
+            patch(ruta_catalogo, return_value={codigo}),
+            patch(ruta_fragmento, return_value=Fragment(codigo, [direccion])),
+            PipelineHarness(estado, supervisor=decision) as h,
+        ):
+            self.assertEqual(h.run(text="Reenvíame la dirección").replies, ["Claro, acá va.", direccion])
+            h.report_mock.assert_not_called()
+            h.block_repo.block_user.assert_not_called()
+            estado_segundo = h.saved_state
+        estado_segundo.conversation_history.append({"bot": ["Otro mensaje"]})
+
+        decision = AgentDecision(action="reply", messages=[etiqueta])
+        with (
+            patch(ruta_catalogo, return_value={codigo}),
+            patch(ruta_fragmento, return_value=Fragment(codigo, [direccion])),
+            PipelineHarness(estado_segundo, supervisor=decision) as h,
+        ):
+            self.assertEqual(h.run(text="Mándamela otra vez").replies, [AgentPipeline.HANDOFF_DEFAULT_MESSAGE])
+            h.report_mock.assert_called_once()
+            h.block_repo.block_user.assert_called_once()
 
 
 class CityInvitationTests(unittest.TestCase):

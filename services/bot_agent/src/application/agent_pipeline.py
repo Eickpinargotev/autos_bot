@@ -109,7 +109,7 @@ class AgentPipeline:
     )
     RAG_CLARIFY_MESSAGE = "¿Con qué parte necesita ayuda ahora?"
     LOOP_REPORT = (
-        "Anti-bucle: el agente iba a repetir la misma respuesta que ya envió; "
+        "Anti-bucle: el agente iba a enviar por tercera vez el mismo mensaje; "
         "se deriva para atención manual."
     )
 
@@ -324,9 +324,7 @@ class AgentPipeline:
             current_message=state["text"], rag_habilitado=state.get("rag_habilitado", True),
         )
 
-        # Anti-bucle determinista: si el turno reproduce exactamente lo que el
-        # bot ya dijo en un turno reciente, no lo repetimos una tercera vez;
-        # lo atiende una persona.
+        # El primer reenvío es válido. La tercera vez se deriva a una persona.
         if (
             decision.action == "reply" and not turn.rag_mismatch
             and self._is_repeating(turn.history_messages, state["stored"])
@@ -553,17 +551,20 @@ class AgentPipeline:
 
     @staticmethod
     def _is_repeating(history_messages: list[str], stored: ConversationState) -> bool:
-        if not history_messages:
-            return False
-        current = "\n".join(m.strip().lower() for m in history_messages if m.strip())
+        current = tuple(m.strip().lower() for m in history_messages if m.strip())
         if not current:
             return False
-        for entry in stored.conversation_history[-2:]:
-            bot_messages = entry.get("bot") or []
-            previous = "\n".join(str(m).strip().lower() for m in bot_messages if str(m).strip())
-            if previous and previous == current:
-                return True
-        return False
+        previous = [
+            tuple(str(m).strip().lower() for m in entry.get("bot", []) or [] if str(m).strip())
+            for entry in stored.conversation_history[-settings.AGENT_HISTORY_LIMIT:]
+        ]
+        # El código identifica el fragmento aunque cambie la frase introductoria
+        # o haya otras consultas entre un envío y el siguiente.
+        fragments = {part for part in current if FRAG_TOKEN_RE.fullmatch(part)}
+        if any(sum(code in turn for turn in previous) >= 2 for code in fragments):
+            return True
+        # Para texto libre, solo cuentan respuestas recientes idénticas y completas.
+        return previous[-2:].count(current) >= 2
 
     # ------------------------------------------------------------------
     # Nodos de acción
