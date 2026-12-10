@@ -486,3 +486,74 @@ def sembrar_catalogos_faltantes(proyecto_id: int | None = None) -> int:
                     (base_id, pid, variante_id),
                 )
     return creados
+
+
+def recuperar_catalogo_dental() -> None:
+    """Archiva la semilla ajena identificable y conserva su historial."""
+    ruta = _ruta_mensajes()
+    if not ruta:
+        return
+    semilla = json.loads(ruta.read_text(encoding="utf-8"))
+    ids_semilla = set(VARIANTES_INICIALES.values()) | {
+        fid for ids in ASIGNACIONES_INICIALES.values() for fid in ids
+    }
+
+    with pool.conexion(autocommit=False) as conn:
+        with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(
+                "SELECT id FROM clientes_whatsapp WHERE slug = 'clinica-dental' "
+                "AND modo_atencion = 'recepcion_simple'"
+            )
+            proyecto = cur.fetchone()
+            if not proyecto:
+                return
+            pid = proyecto["id"]
+            bloquear_catalogo(cur, pid)
+            cur.execute(
+                """
+                SELECT f.id, c.codigo || '.' || f.codigo AS fid, v.mensajes, v.reporte, v.retomar,
+                       f.creado_por = 'sistema' AND v.creado_por = 'sistema' AND v.version = 1
+                       AND NOT EXISTS (
+                           SELECT 1 FROM agente_fragmento_versiones h
+                           WHERE h.fragmento_id = f.id AND h.version > 1
+                       ) AS sin_ediciones
+                FROM agente_fragmentos f
+                JOIN fragmento_categorias c ON c.id = f.categoria_id AND c.proyecto_id = f.proyecto_id
+                JOIN agente_fragmento_versiones v ON v.id = f.version_activa_id
+                WHERE f.proyecto_id = %s AND f.activo
+                FOR UPDATE OF f
+                """,
+                (pid,),
+            )
+            candidatos = cur.fetchall()
+            cur.execute(
+                "SELECT contenido FROM proyecto_instrucciones WHERE proyecto_id = %s AND activa "
+                "AND (tipo IN ('supervisor', 'rag', 'recordatorio') OR LEFT(tipo, 4) = 'sub_')",
+                (pid,),
+            )
+            prompts = [r["contenido"] for r in cur.fetchall()]
+            revisar = []
+            for fila in candidatos:
+                fid = fila["fid"]
+                if fid not in ids_semilla:
+                    continue
+                categoria, codigo = fid.split(".", 1)
+                original = semilla.get(categoria, {}).get(codigo)
+                referencia = re.compile(r"(?<![\w])" + re.escape(fid) + r"(?![\w])")
+                if (
+                    not original or not fila["sin_ediciones"]
+                    or fila["mensajes"] != list(original.get("mensajes") or [])
+                    or fila["reporte"] != str(original.get("reporte") or "").strip()
+                    or fila["retomar"] != str(original.get("retomar") or "").strip()
+                    or any(referencia.search(prompt) for prompt in prompts)
+                ):
+                    revisar.append(fid)
+                    continue
+                # Archivar deshabilita el fragmento y sus asignaciones sin perderlas.
+                cur.execute(
+                    "UPDATE agente_fragmentos SET activo = FALSE, actualizado_en = NOW() "
+                    "WHERE proyecto_id = %s AND id = %s",
+                    (pid, fila["id"]),
+                )
+            if revisar:
+                print("Clínica Dental: fragmentos históricos conservados para revisión: " + ", ".join(sorted(revisar)))

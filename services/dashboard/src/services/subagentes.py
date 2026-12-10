@@ -13,7 +13,9 @@ def listar(proyecto_id: int) -> list[dict]:
         FROM proyecto_subagentes a
         LEFT JOIN proyecto_instrucciones prompt
           ON prompt.proyecto_id = a.proyecto_id AND prompt.tipo = a.tipo AND prompt.activa
+        JOIN clientes_whatsapp proyecto ON proyecto.id = a.proyecto_id
         WHERE a.proyecto_id = %s
+          AND (proyecto.modo_atencion <> 'recepcion_simple' OR LEFT(a.tipo, 4) = 'sub_')
         ORDER BY CASE a.tipo WHEN 'general' THEN 0 WHEN 'curso_teorico' THEN 1 WHEN 'alquiler' THEN 2
                  WHEN 'clases' THEN 3 WHEN 'dictamen' THEN 4 WHEN 'tramites' THEN 5 ELSE 6 END,
                  a.nombre, a.tipo

@@ -39,7 +39,13 @@ def subagentes_activos() -> dict[str, str] | None:
         return None
     try:
         filas = consultar(
-            "SELECT tipo, nombre FROM proyecto_subagentes WHERE proyecto_id = %s AND activo ORDER BY tipo",
+            """
+            SELECT a.tipo, a.nombre FROM proyecto_subagentes a
+            JOIN clientes_whatsapp proyecto ON proyecto.id = a.proyecto_id
+            WHERE a.proyecto_id = %s AND a.activo
+              AND (proyecto.modo_atencion <> 'recepcion_simple' OR LEFT(a.tipo, 4) = 'sub_')
+            ORDER BY a.tipo
+            """,
             (proyecto_id,),
         )
     except UndefinedTable:
