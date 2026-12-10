@@ -10,7 +10,6 @@ os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
 from src.application.fragment_catalog import (
     SPECIALIST_AREAS,
     allowed_fragments,
-    catalog_for_prompt,
     get_fragment,
     resolve_variant,
     visible_fragment_ids,
@@ -88,13 +87,6 @@ class FragmentCatalogTests(unittest.TestCase):
         for role in ("SUPERVISOR", *SPECIALIST_AREAS):
             self.assertEqual(allowed_fragments(role), set(visible_fragment_ids()))
 
-    def test_catalog_for_prompt_contains_literal_texts_and_tags(self):
-        catalog = catalog_for_prompt()
-        self.assertIn("[[frag:GENERAL.G1]]", catalog)
-        self.assertIn("Enrique Guzmán", catalog)
-        self.assertNotIn("[[frag:DICTAMEN.D1_1]]", catalog)
-        self.assertNotIn("[[frag:KEYWORD.T1]]", catalog)
-
     def test_project_database_overrides_json_and_permissions(self):
         row = {
             "fragment_id": "QUEJA.Q1",
@@ -112,7 +104,6 @@ class FragmentCatalogTests(unittest.TestCase):
             frag = get_fragment("QUEJA.Q1")
             self.assertEqual(frag.messages, ["Texto editado desde el panel"])
             self.assertEqual(allowed_fragments("SUPERVISOR"), {"QUEJA.Q1"})
-            self.assertIn("Texto editado desde el panel", catalog_for_prompt(role="SUPERVISOR"))
 
     def test_database_missing_row_is_authoritative_but_failure_falls_back(self):
         with patch(

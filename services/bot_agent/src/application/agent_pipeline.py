@@ -65,12 +65,14 @@ MAX_AREAS_PER_TURN = 2
 class TurnResult:
     replies: list[str] = field(default_factory=list)
     reminder: dict[str, Any] | None = None
+    fragmentos: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
 class _ExpandedTurn:
     replies: list[str] = field(default_factory=list)
     history_messages: list[str] = field(default_factory=list)
+    fragmentos: dict[str, str] = field(default_factory=dict)
     fragment_report: str = ""
     rag_missed: bool = False
     rag_processed: bool = False
@@ -95,6 +97,7 @@ class AgentGraphState(TypedDict, total=False):
     turn: _ExpandedTurn
     replies: list[str]
     reminder: dict[str, Any] | None
+    fragmentos: dict[str, str]
 
 
 class AgentPipeline:
@@ -143,6 +146,7 @@ class AgentPipeline:
         return TurnResult(
             replies=result.get("replies", []),
             reminder=result.get("reminder"),
+            fragmentos=result.get("fragmentos", {}),
         )
 
     # ------------------------------------------------------------------
@@ -367,57 +371,14 @@ class AgentPipeline:
                 continue
             self._expand_fragments(message, user_id, channel_value, turn, allowed)
         self._dedupe_turn(turn)
-        self._reassemble_transcribed_fragment(turn, allowed, user_id, channel_value)
         return turn
-
-    @staticmethod
-    def _normalized_text(parts: list[str]) -> str:
-        return " ".join(" ".join(parts).split()).strip().lower()
-
-    def _reassemble_transcribed_fragment(
-        self,
-        turn: _ExpandedTurn,
-        allowed: set[str],
-        user_id: str,
-        channel_value: str,
-    ):
-        """Repara la transcripción de un fragmento (guardrail determinista).
-
-        Si el modelo escribió el CONTENIDO de un fragmento de su catálogo como
-        texto propio (a veces partido en varios mensajes) en vez de usar la
-        etiqueta, el turno completo coincide con el texto literal del
-        fragmento. Se reemplaza por el fragmento real: se recupera la variante
-        por keyword, el metadato `reporte` y la etiqueta compacta en el
-        historial.
-        """
-        if not turn.replies or turn.rag_missed:
-            return
-        if any(h.startswith("[[frag:") for h in turn.history_messages):
-            return  # Ya hubo expansión legítima este turno.
-        current = self._normalized_text(turn.replies)
-        if not current:
-            return
-        for base_id in allowed:
-            base = get_fragment(base_id)
-            if not base or not base.messages:
-                continue
-            if self._normalized_text(base.messages) != current:
-                continue
-            fragment_id = resolve_variant(base_id, user_id, channel_value)
-            fragment = get_fragment(fragment_id) or base
-            turn.replies = list(fragment.messages)
-            turn.history_messages = [f"[[frag:{fragment_id}]]"]
-            if fragment.report:
-                turn.fragment_report = fragment.report
-            return
 
     @staticmethod
     def _dedupe_turn(turn: _ExpandedTurn):
         """Elimina mensajes idénticos dentro del MISMO turno.
 
-        Un duplicado exacto dentro de un turno siempre es un defecto (p. ej. el
-        modelo transcribió un fragmento y además envió su etiqueta); nunca es
-        contenido legítimo, así que se poda de forma determinista.
+        Dos partes del turno pueden terminar con el mismo texto. Se conserva
+        la primera para que el cliente no la reciba dos veces.
         """
         seen: set[str] = set()
         replies: list[str] = []
@@ -462,6 +423,8 @@ class AgentPipeline:
                 fragment = get_fragment(fragment_id)
                 if fragment and fragment.messages:
                     turn.replies.extend(fragment.messages)
+                    for parte in fragment.messages:
+                        turn.fragmentos.setdefault(parte, fragment_id)
                     turn.history_messages.append(f"[[frag:{fragment_id}]]")
                     if fragment.report:
                         turn.fragment_report = fragment.report
@@ -647,7 +610,7 @@ class AgentPipeline:
         if pending and not turn.rag_missed and config_recordatorios.get("habilitado", True):
             minutos = max(1, min(int(config_recordatorios.get("intervalo_minutos") or 60), 20160))
             reminder = {"level": 1, "seconds": minutos * 60}
-        return {"replies": turn.replies, "reminder": reminder}
+        return {"replies": turn.replies, "reminder": reminder, "fragmentos": turn.fragmentos}
 
     def _handoff(self, state: AgentGraphState) -> AgentGraphState:
         decision = state["decision"]

@@ -38,6 +38,7 @@ from src.domain.entities import Channel, MessageType
 from src.application import seguimiento_service, transcripcion_service
 from src.infrastructure.repositories import clientes_whatsapp_repo
 from src.infrastructure.channels.senders import ChannelSenderRegistry
+from src.infrastructure.channels.outbound_attachments import parse_outbound_message
 from src.infrastructure.channels.outbound_coordinator import (
     CoordinacionSalidaNoDisponible,
     PrioridadSalida,
@@ -245,6 +246,7 @@ def _process_buffered_messages_locked(channel_value: Channel, user_id: str, user
 
     enviado = False
     motivo = ""
+    fragmentos_enviados: dict[str, list[str]] = {}
     try:
         for indice, msg in enumerate(result.replies):
             if indice:
@@ -255,10 +257,20 @@ def _process_buffered_messages_locked(channel_value: Channel, user_id: str, user
                 channel_value, user_id, msg, prioridad=PrioridadSalida.INTERACTIVA
             )
             if entrega is not False:
+                fragmento = result.fragmentos.get(msg)
+                if fragmento:
+                    fragmentos_enviados.setdefault(fragmento, []).append(parse_outbound_message(msg).clean_text)
                 accion = "parte" if enviado else "respuesta"
                 motivo = anti_bot.evaluar(channel_value, user_id, accion) or motivo
                 enviado = True
     finally:
+        if result.fragmentos:
+            try:
+                ConversationStateRepo.registrar_fragmentos_enviados(
+                    channel_value, user_id, state_after, set(result.fragmentos.values()), fragmentos_enviados,
+                )
+            except Exception as exc:
+                print(f"No se pudo registrar el fragmento enviado en el historial: {exc}")
         if motivo:
             anti_bot.pausar(channel_value, user_id, user_name, motivo)
     if motivo:

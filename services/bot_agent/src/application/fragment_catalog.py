@@ -105,31 +105,3 @@ def resolve_variant(fragment_id: str, user_id: str, channel: Channel | str) -> s
 def visible_fragment_ids() -> list[str]:
     """Ids que el agente puede usar (las variantes _1 quedan ocultas)."""
     return [fid for fid in _fragments if fid not in _VARIANT_IDS]
-
-
-def catalog_for_prompt(fragment_ids: list[str] | tuple[str, ...] | None = None, role: str = "") -> str:
-    """Render del catálogo para el mensaje system de un agente.
-
-    Incluye el texto LITERAL de cada fragmento para que el modelo sepa
-    exactamente qué recibe el cliente (y no lo contradiga ni lo duplique).
-    Si se pasa `fragment_ids`, solo se renderiza esa partición (el catálogo
-    del área). Es contenido estable entre llamadas, así que cachea bien.
-    """
-    ids = (sorted(allowed_fragments(role)) if role else
-           list(fragment_ids) if fragment_ids is not None else visible_fragment_ids())
-    blocks: list[str] = []
-    for fid in ids:
-        frag = get_fragment(fid)
-        if frag is None:
-            continue
-        if not frag.messages:
-            continue
-        lines = [f"### [[frag:{fid}]]"]
-        if frag.report:
-            lines.append(
-                "(Al enviar este fragmento, la respuesta siguiente del cliente queda pendiente de revisión del equipo humano.)"
-            )
-        for i, msg in enumerate(frag.messages, start=1):
-            lines.append(f"— mensaje {i} —\n{msg}")
-        blocks.append("\n".join(lines))
-    return "\n\n".join(blocks)

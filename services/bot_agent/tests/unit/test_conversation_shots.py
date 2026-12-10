@@ -217,3 +217,36 @@ class ConversationShotTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_historial_del_agente_incluye_solo_los_fragmentos_enviados():
+    from src.domain.entities import Channel
+    from src.infrastructure.repositories.conversation_state_repo import ConversationStateRepo
+    from src.infrastructure.tasks import celery_app as tasks
+
+    canal = Channel.WHATSAPP
+    usuario = "5061"
+    estado = ConversationState(conversation_history=[{
+        "user": "Necesito la ubicación", "bot": ["[[frag:INFO.DIR]]", "[[frag:INFO.ESP]]"],
+    }])
+    resultado = TurnResult(
+        replies=["Dirección confirmada", "Especialidades"],
+        fragmentos={"Dirección confirmada": "INFO.DIR", "Especialidades": "INFO.ESP"},
+    )
+
+    def preparar(*_args, **_kwargs):
+        ConversationStateRepo.set(canal, usuario, estado)
+        return resultado
+
+    with (
+        patch.object(tasks.BufferService, "get_and_clear_buffer", return_value="Necesito la ubicación"),
+        patch.object(tasks.ReminderService, "cancel"),
+        patch.object(tasks, "run_agent_turn", side_effect=preparar),
+        patch.object(tasks, "_save_conversation_shot"),
+        patch.object(tasks.ChannelSenderRegistry, "send", side_effect=[True, False]),
+    ):
+        tasks.process_buffered_messages(canal.value, usuario, "Cliente")
+
+    turno = ConversationStateRepo.get(canal, usuario).conversation_history[-1]
+    assert turno["bot"] == ["[[frag:INFO.DIR]]"]
+    assert turno["fragmentos_enviados"] == {"INFO.DIR": ["Dirección confirmada"]}

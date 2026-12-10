@@ -14,7 +14,7 @@ from openai import OpenAI
 
 from src.application.agent_tools import TOOL_CONTRACT, decision_tools, tool_decision
 from src.application import seguimiento_service
-from src.application.fragment_catalog import SPECIALIST_AREAS, catalog_for_prompt
+from src.application.fragment_catalog import SPECIALIST_AREAS
 from src.application.runtime_context import datos_publicidad, publicidad_ya_atendida
 from src.infrastructure.repositories import clientes_whatsapp_repo
 from src.core.config import settings
@@ -136,12 +136,7 @@ def _system_prompt_for(role: str) -> str:
     body = instrucciones_repository.activas(tipo) or body_base
     if role not in _system_prompt_cache:
         _system_prompt_cache[role] = f"{AGENT_COMMON_CONTRACT}\n{TOOL_CONTRACT}"
-    catalog = catalog_for_prompt(role=role)
-    return (
-        f"{_system_prompt_cache[role]}"
-        f"\n\n═══ TU CATÁLOGO DE FRAGMENTOS ═══\n\n{catalog}"
-        f"\n\n{body}"
-    )
+    return f"{_system_prompt_cache[role]}\n\n{body}"
 
 
 class _DecisionAgent:
@@ -174,12 +169,13 @@ class _DecisionAgent:
     def _prompt(self) -> str:
         if self.perfil_neutro:
             instrucciones = instrucciones_repository.activas(self.role.lower())
-            catalogo = catalog_for_prompt(role=self.role)
             prompt = (
                 "Atiende según las instrucciones del negocio y el historial. Usa una herramienta habilitada. "
                 "Solo marca un paso pendiente si tu respuesta deja una acción concreta en manos del cliente. "
                 "Nunca inventes información ni afirmes haber realizado gestiones fuera de tus herramientas."
-                f"\n\n{instrucciones}\n\n{catalogo}"
+                " Cuando tus instrucciones indiquen enviar un fragmento, llama a enviar_fragmento con su código exacto. "
+                "El sistema enviará el texto guardado."
+                f"\n\n{instrucciones}"
             )
         else:
             prompt = _system_prompt_for(self.role)
