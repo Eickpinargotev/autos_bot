@@ -494,9 +494,12 @@ def recuperar_catalogo_dental() -> None:
     if not ruta:
         return
     semilla = json.loads(ruta.read_text(encoding="utf-8"))
-    ids_semilla = set(VARIANTES_INICIALES.values()) | {
-        fid for ids in ASIGNACIONES_INICIALES.values() for fid in ids
-    }
+    roles_semilla: dict[str, set[str]] = {}
+    for rol, ids in ASIGNACIONES_INICIALES.items():
+        for fid in ids:
+            roles_semilla.setdefault(fid, set()).add(rol)
+    bases_por_variante = {variante: base for base, variante in VARIANTES_INICIALES.items()}
+    ids_semilla = set(bases_por_variante) | set(roles_semilla)
 
     with pool.conexion(autocommit=False) as conn:
         with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
@@ -509,9 +512,20 @@ def recuperar_catalogo_dental() -> None:
                 return
             pid = proyecto["id"]
             bloquear_catalogo(cur, pid)
+            # El marcador evita archivar de nuevo un fragmento que el negocio
+            # decida reactivar después de completar la recuperación.
+            cur.execute(
+                "INSERT INTO sistema_config (clave, valor) VALUES (%s, 'completado') "
+                "ON CONFLICT (clave) DO NOTHING",
+                (f"recuperacion_catalogo_dental_v1:{pid}",),
+            )
+            if not cur.rowcount:
+                return
             cur.execute(
                 """
                 SELECT f.id, c.codigo || '.' || f.codigo AS fid, v.mensajes, v.reporte, v.retomar,
+                       ARRAY(SELECT a.agente FROM agente_fragmento_asignaciones a
+                             WHERE a.fragmento_id = f.id AND a.proyecto_id = f.proyecto_id) AS roles,
                        f.creado_por = 'sistema' AND v.creado_por = 'sistema' AND v.version = 1
                        AND NOT EXISTS (
                            SELECT 1 FROM agente_fragmento_versiones h
@@ -539,9 +553,11 @@ def recuperar_catalogo_dental() -> None:
                     continue
                 categoria, codigo = fid.split(".", 1)
                 original = semilla.get(categoria, {}).get(codigo)
-                referencia = re.compile(r"(?<![\w])" + re.escape(fid) + r"(?![\w])")
+                nombres = (fid, bases_por_variante.get(fid, fid))
+                referencia = re.compile(r"(?<![\w])(?:" + "|".join(map(re.escape, nombres)) + r")(?![\w])")
                 if (
                     not original or not fila["sin_ediciones"]
+                    or set(fila["roles"]) != roles_semilla.get(fid, set())
                     or fila["mensajes"] != list(original.get("mensajes") or [])
                     or fila["reporte"] != str(original.get("reporte") or "").strip()
                     or fila["retomar"] != str(original.get("retomar") or "").strip()

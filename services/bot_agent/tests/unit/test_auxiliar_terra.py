@@ -256,3 +256,27 @@ def test_busqueda_vacia_de_un_servicio_no_descarta_el_resultado_del_otro(terra):
     assert service.search.call_count == 2
     prompt = service.openai.chat.completions.create.call_args.kwargs["messages"][1]["content"]
     assert '"consultas_especificas": ["Primer servicio", "Segundo servicio"]' in prompt
+
+
+def test_rag_y_recordatorios_leen_preferencias_distintas_por_proyecto(monkeypatch, terra):
+    from src.application.project_context import ambito_proyecto, proyecto_actual
+    from src.infrastructure.repositories import instrucciones_repository
+
+    elecciones = {
+        (1, "rag"): ("gpt-5.4-mini", "low"),
+        (1, "recordatorio"): ("gpt-6.1-terra", "none"),
+        (2, "recordatorio"): ("gpt-5.4-mini", "medium"),
+    }
+    monkeypatch.setattr(
+        instrucciones_repository, "modelo_configurado",
+        lambda tipo: elecciones.get((proyecto_actual(), tipo)),
+    )
+
+    with ambito_proyecto(1):
+        assert configuracion_rag() == ("gpt-5.4-mini", {"reasoning_effort": "low"})
+        assert configuracion_recordatorios()[0] == "gpt-6.1-terra"
+        elecciones[(1, "rag")] = ("gpt-5.4-mini", "high")
+        assert configuracion_rag()[1]["reasoning_effort"] == "high"
+    with ambito_proyecto(2):
+        assert configuracion_rag()[0] == "gpt-6.1-terra"
+        assert configuracion_recordatorios() == ("gpt-5.4-mini", {"reasoning_effort": "medium"})

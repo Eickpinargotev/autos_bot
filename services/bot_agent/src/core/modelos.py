@@ -45,12 +45,14 @@ def kwargs_de_decision(modelo: str, *, reasoning_effort: str | None = None) -> d
     """
     extra: dict = {}
     esfuerzo = settings.OPENAI_REASONING_EFFORT if reasoning_effort is None else reasoning_effort
-    es_terra = str(modelo or "").startswith("gpt-6.1-terra")
+    nombre = str(modelo or "")
+    es_terra = nombre.startswith("gpt-6.1-terra")
+    temperatura_sin_razonamiento = es_terra or nombre.startswith(("gpt-5.4-mini", "gpt-5.4-nano"))
     # Terra usa medium por defecto si se omite el parámetro. El esfuerzo vacío
     # conserva nuestro modo sin razonamiento; temperature solo se admite con none.
     if es_terra and esfuerzo == "":
         esfuerzo = "none"
-    if acepta_temperature(modelo) and (not es_terra or esfuerzo == "none"):
+    if acepta_temperature(modelo) and (not temperatura_sin_razonamiento or esfuerzo in ("", "none")):
         extra["temperature"] = 0
     # Sol no admite none ni minimal. Incluso con la configuración histórica,
     # usamos low explícitamente para evitar errores y el default medium.
@@ -77,13 +79,23 @@ def _configuracion_independiente(modelo: str, esfuerzo: str) -> tuple[str, dict]
     return elegido, kwargs_de_decision(elegido, reasoning_effort=esfuerzo.strip())
 
 
+def _configuracion_del_proyecto(tipo: str, modelo: str, esfuerzo: str) -> tuple[str, dict]:
+    from src.infrastructure.repositories.instrucciones_repository import modelo_configurado
+
+    configurado = modelo_configurado(tipo)
+    if configurado:
+        modelo, esfuerzo = configurado
+        return modelo, kwargs_de_decision(modelo, reasoning_effort=esfuerzo)
+    return _configuracion_independiente(modelo, esfuerzo)
+
+
 def configuracion_rag() -> tuple[str, dict]:
-    return _configuracion_independiente(
-        settings.OPENAI_MODEL_RAG, settings.OPENAI_REASONING_EFFORT_RAG,
+    return _configuracion_del_proyecto(
+        "rag", settings.OPENAI_MODEL_RAG, settings.OPENAI_REASONING_EFFORT_RAG,
     )
 
 
 def configuracion_recordatorios() -> tuple[str, dict]:
-    return _configuracion_independiente(
-        settings.OPENAI_MODEL_RECORDATORIOS, settings.OPENAI_REASONING_EFFORT_RECORDATORIOS,
+    return _configuracion_del_proyecto(
+        "recordatorio", settings.OPENAI_MODEL_RECORDATORIOS, settings.OPENAI_REASONING_EFFORT_RECORDATORIOS,
     )

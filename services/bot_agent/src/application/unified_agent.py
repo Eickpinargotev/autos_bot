@@ -225,13 +225,15 @@ class _DecisionAgent:
         if internal_note:
             turn_data["nota_interna"] = internal_note
         started = time.monotonic()
+        modelo = self.modelo
+        esfuerzo = settings.OPENAI_REASONING_EFFORT_SUPERVISOR if self.role == "SUPERVISOR" else None
         input_data = {
             "text": text,
             "role": self.role,
             # El modelo queda en la traza: permite diagnosticar despliegues
             # con un modelo distinto al esperado sin adivinar. Es el del AGENTE,
             # no el global: supervisor y especialistas ya no usan el mismo.
-            "model": self.modelo,
+            "model": modelo,
             "history_turns": len(state.conversation_history),
             "pending": state.last_question,
             "pending_report": bool(state.pending_report),
@@ -257,16 +259,14 @@ class _DecisionAgent:
             tools = self._herramientas()
             if not puede_invitar:
                 tools = [h for h in tools if h["function"]["name"] != "invitacion_ciudad"]
-            model_kwargs = kwargs_de_decision(
-                self.modelo,
-                reasoning_effort=(
-                    settings.OPENAI_REASONING_EFFORT_SUPERVISOR
-                    if self.role == "SUPERVISOR" else None
-                ),
-            )
+            configurado = instrucciones_repository.modelo_configurado(self.role.lower())
+            if configurado:
+                modelo, esfuerzo = configurado
+                input_data["model"] = modelo
+            model_kwargs = kwargs_de_decision(modelo, reasoning_effort=esfuerzo)
             request = {"tool_choice": "required", "parallel_tool_calls": False}
             # GPT-6.1 Sol combina razonamiento y funciones en Responses.
-            uses_responses = self.modelo.startswith("gpt-6.1-sol")
+            uses_responses = modelo.startswith("gpt-6.1-sol")
             if uses_responses:
                 request.update(
                     input=messages,
@@ -274,14 +274,14 @@ class _DecisionAgent:
                     reasoning={"effort": model_kwargs["reasoning_effort"]},
                     store=False,
                 )
-                response = client.responses.create(model=self.modelo, **request)
+                response = client.responses.create(model=modelo, **request)
             else:
                 request.update(messages=messages, tools=tools, **model_kwargs)
-                response = client.chat.completions.create(model=self.modelo, **request)
+                response = client.chat.completions.create(model=modelo, **request)
 
             usage = response.usage
             seguimiento_service.registrar_uso_llm(
-                client_id, canal, usage, origen="agente", modelo=self.modelo,
+                client_id, canal, usage, origen="agente", modelo=modelo,
             )
             if uses_responses:
                 complete = response.status == "completed"
@@ -297,7 +297,7 @@ class _DecisionAgent:
             data = tool_decision(call.name, arguments, tools, self.role)
             decision = self._validated_decision(data, text)
             _record_model_trace(
-                client_id=client_id, canal=canal, agent=self.role, model=self.modelo,
+                client_id=client_id, canal=canal, agent=self.role, model=modelo,
                 request=request, response={"tool": call.name, "arguments": arguments, "decision": data},
                 usage=usage,
                 duration_ms=ToolCallLogger._duration_ms(started),
@@ -308,7 +308,7 @@ class _DecisionAgent:
             decision = self._fallback_decision(text)
             decision.source = "fallback_after_error"
             _record_model_trace(
-                client_id=client_id, canal=canal, agent=self.role, model=self.modelo,
+                client_id=client_id, canal=canal, agent=self.role, model=modelo,
                 request=request or {"turn": turn_data}, usage=usage, status="error", error=exc,
                 duration_ms=ToolCallLogger._duration_ms(started),
             )

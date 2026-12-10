@@ -255,16 +255,21 @@ def _normalizar(contenido: str, tipo: str) -> str:
 
 
 def guardar(
-    proyecto_id: int, contenido: str, usuario: str, tipo: str = "principal"
+    proyecto_id: int, contenido: str, usuario: str, tipo: str = "principal",
+    *, seleccion: tuple[str, str | None] | None = None,
 ) -> dict[str, Any]:
     tipo = _tipo_valido(tipo)
-    return _guardar_versiones(proyecto_id, {tipo: _normalizar(contenido, tipo)}, usuario)[tipo]
+    return _guardar_versiones(
+        proyecto_id, {tipo: _normalizar(contenido, tipo)}, usuario,
+        seleccion=seleccion,
+    )[tipo]
 
 
 def _guardar_versiones(
     proyecto_id: int, contenidos: dict[str, str], usuario: str,
+    *, seleccion: tuple[str, str | None] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    from src.services import fragmentos
+    from src.services import fragmentos, modelos_agente
 
     guardados = {}
     if not contenidos:
@@ -281,6 +286,9 @@ def _guardar_versiones(
                     )
                     if not cur.fetchone():
                         raise ValueError("El subagente no pertenece al proyecto.")
+                cambio_modelo = seleccion is not None and modelos_agente.guardar(
+                    cur, proyecto_id, tipo, *seleccion,
+                )
                 contenido = contenidos[tipo]
                 cur.execute(
                     "SELECT * FROM proyecto_instrucciones WHERE proyecto_id = %s AND tipo = %s AND activa",
@@ -288,7 +296,7 @@ def _guardar_versiones(
                 )
                 actual = cur.fetchone()
                 if actual and actual["contenido"].strip() == contenido:
-                    guardados[tipo] = {**actual, "sin_cambios": True}
+                    guardados[tipo] = {**actual, "sin_cambios": not cambio_modelo}
                     continue
                 fragmentos.validar_referencias_prompt(proyecto_id, tipo, contenido, cursor=cur)
                 cur.execute(

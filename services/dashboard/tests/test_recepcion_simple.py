@@ -110,3 +110,53 @@ def test_lienzo_de_enrique_conserva_roles_y_permite_ampliar(sesion_cliente):
     assert "Atiende preguntas de pago." in html
     assert '<time datetime="' in html
     assert instrucciones.activa(1, "supervisor") == prompt_enrique
+
+
+def test_recuperacion_archiva_solo_semilla_dental_y_no_repite_al_reactivar():
+    dental = clientes_whatsapp.crear("Clínica dental", "")
+    pid = dental["id"]
+    propio = instrucciones.guardar(pid, "Prompt dental vigente", "dueño", "supervisor")
+    pool.ejecutar("UPDATE clientes_whatsapp SET modo_atencion = 'especialistas' WHERE id = %s", (pid,))
+    pool.ejecutar("SELECT registrar_subagentes_historicos(%s)", (pid,))
+    fragmentos.sembrar_catalogos_faltantes(pid)
+    pool.ejecutar("UPDATE clientes_whatsapp SET modo_atencion = 'recepcion_simple' WHERE id = %s", (pid,))
+    fragmentos.recuperar_catalogo_dental()
+    assert subagentes.listar(pid) == []
+    assert instrucciones.activa(pid, "supervisor")["id"] == propio["id"]
+    archivado = pool.consultar_uno(
+        "SELECT id FROM agente_fragmentos WHERE proyecto_id = %s AND NOT activo LIMIT 1", (pid,)
+    )
+    assert archivado
+    assert not pool.consultar("SELECT id FROM agente_fragmentos WHERE proyecto_id = %s AND activo", (pid,))
+    assert pool.consultar("SELECT id FROM agente_fragmentos WHERE proyecto_id = 1 AND activo")
+    fragmentos.reactivar_fragmento(pid, archivado["id"])
+    fragmentos.recuperar_catalogo_dental()
+    assert fragmentos.obtener(pid, archivado["id"])["activo"]
+
+
+def test_editar_solo_modelo_guarda_por_agente_y_permite_restaurar_entorno(sesion_cliente):
+    cliente = sesion_cliente
+    csrf = token_csrf(cliente)
+    for tipo, modelo, nivel in (
+        ("supervisor", "gpt-5.4-mini", "none"),
+        ("general", "gpt-6.1-sol", "low"),
+        ("rag", "gpt-6.1-terra", "none"),
+        ("recordatorio", "gpt-5.4-mini", "medium"),
+    ):
+        prompt = instrucciones.activa(1, tipo)
+        ruta = f"/agente/prompts/{tipo}"
+        datos = {"csrf": csrf, "contenido": prompt["contenido"], "modelo": modelo, "esfuerzo": nivel}
+        respuesta = cliente.post(ruta, data=datos, follow_redirects=False)
+        assert respuesta.status_code == 303 and "aviso=" in respuesta.headers["location"]
+        assert instrucciones.activa(1, tipo)["id"] == prompt["id"]
+        fila = pool.consultar_uno(
+            "SELECT modelo, esfuerzo FROM proyecto_modelos_agente WHERE proyecto_id = 1 AND tipo = %s",
+            (tipo,),
+        )
+        assert fila == {"modelo": modelo, "esfuerzo": nivel}
+        invalida = cliente.post(ruta, data={**datos, "esfuerzo": "inválido"}, follow_redirects=False)
+        assert "error=" in invalida.headers["location"]
+        assert cliente.post(ruta, data={**datos, "modelo": "recomendado"}, follow_redirects=False).status_code == 303
+        assert not pool.consultar_uno(
+            "SELECT 1 FROM proyecto_modelos_agente WHERE proyecto_id = 1 AND tipo = %s", (tipo,)
+        )

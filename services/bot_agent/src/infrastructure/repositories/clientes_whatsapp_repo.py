@@ -71,8 +71,9 @@ def buffer_segundos_del_proyecto() -> int:
                 "SELECT buffer_segundos FROM clientes_whatsapp WHERE id = %s",
                 (proyecto_id,),
             )
-            if fila and fila["buffer_segundos"] is not None:
-                return fila["buffer_segundos"]
+            segundos = (fila or {}).get("buffer_segundos")
+            if segundos is not None:
+                return segundos
         except PostgresError:
             log.warning("No se pudo consultar la espera del proyecto %s", proyecto_id, exc_info=True)
     return settings.MESSAGE_BUFFER_SECONDS

@@ -1191,3 +1191,18 @@
     actualizarControles();
   });
 })();
+
+document.querySelectorAll("[data-modelo-agente]").forEach((modelo) => {
+  const esfuerzo = modelo.form.querySelector("[data-esfuerzo-agente]");
+  modelo.addEventListener("change", () => {
+    const niveles = modelo.selectedOptions[0].dataset.esfuerzos.split(",").filter(Boolean);
+    const anterior = esfuerzo.value;
+    esfuerzo.replaceChildren(...niveles.map(nivel => new Option(nivel, nivel)));
+    esfuerzo.disabled = niveles.length === 0;
+    if (esfuerzo.disabled) {
+      esfuerzo.add(new Option("Heredado", ""));
+    } else if (niveles.includes(anterior)) {
+      esfuerzo.value = anterior;
+    }
+  });
+});

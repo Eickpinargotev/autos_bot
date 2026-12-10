@@ -26,6 +26,7 @@ from src.services import (
     fragmentos,
     fragmentos_json,
     instrucciones,
+    modelos_agente,
     subagentes,
     trazabilidad,
 )
@@ -247,6 +248,7 @@ def instrucciones_del_agente(request: Request, usuario=Depends(security.requiere
     return render(
         request, "instrucciones.html", usuario,
         prompts={tipo: {"activa": prompts[tipo], "meta": meta} for tipo, meta in metadatos.items()},
+        modelos=modelos_agente.para_panel(proyecto["id"], metadatos),
         tipos=metadatos, agentes=agentes, rag_habilitado=proyecto.get("rag_habilitado", False),
         config_recordatorios=config_recordatorios, limite=instrucciones.LIMITE,
         abierto=request.query_params.get("abierto"),
@@ -361,6 +363,8 @@ def guardar_instrucciones(
     request: Request,
     tipo: str,
     contenido: str = Form(""),
+    modelo: str | None = Form(None),
+    esfuerzo: str | None = Form(None),
     csrf: str = Form(""),
     usuario=Depends(security.requiere_negocio),
 ):
@@ -368,10 +372,13 @@ def guardar_instrucciones(
     proyecto = _proyecto_del_usuario(usuario)
     _validar_prompt_del_perfil(proyecto, tipo)
     try:
-        resultado = instrucciones.guardar(proyecto["id"], contenido, usuario["usuario"], tipo)
+        resultado = instrucciones.guardar(
+            proyecto["id"], contenido, usuario["usuario"], tipo,
+            seleccion=(modelo, esfuerzo) if modelo is not None else None,
+        )
     except ValueError as exc:
         return RedirectResponse(f"/agente/instrucciones?error={quote(str(exc))}", status_code=303)
-    aviso = "Sin+cambios" if resultado.get("sin_cambios") else "Prompt+guardado"
+    aviso = "Sin+cambios" if resultado.get("sin_cambios") else "Configuración+guardada"
     return RedirectResponse(f"/agente/instrucciones?aviso={aviso}", status_code=303)
 
 
