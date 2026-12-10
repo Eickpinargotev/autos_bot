@@ -1601,12 +1601,57 @@ dialog.editor-fragmento[open] {
 
 .modelo-agente { align-items: flex-start; gap: .8rem; margin-bottom: 1rem; }
 .modelo-agente > div { flex: 1 1 15rem; min-width: 0; }
-.modelo-agente label, .modelo-agente > div > span { display: block; margin-bottom: .35rem; }
-.modelo-agente select { width: 100%; }
-.selector-modelo summary { cursor: pointer; border: 1px solid var(--borde); padding: .65rem .8rem; border-radius: .65rem; }
-.selector-modelo-panel { border: 1px solid var(--borde); border-radius: .65rem; padding: .45rem; margin-top: .25rem; }
+.modelo-agente label, .modelo-agente > div > span {
+  display: block;
+  margin: 0 0 .4rem;
+  font-size: 14px;
+  font-weight: 550;
+  line-height: 1.4;
+}
+.modelo-agente select, .selector-modelo summary {
+  box-sizing: border-box;
+  width: 100%;
+  height: 44px;
+  padding: 0 14px;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-sm);
+  background: var(--fondo);
+  color: var(--texto);
+  font-size: 14.5px;
+}
+.selector-modelo { position: relative; }
+.selector-modelo summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .7rem;
+  cursor: pointer;
+  list-style: none;
+}
+.selector-modelo summary::-webkit-details-marker { display: none; }
+.selector-modelo summary span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.selector-modelo summary::after {
+  content: "";
+  flex: 0 0 .42rem;
+  height: .42rem;
+  border: solid currentColor;
+  border-width: 0 1px 1px 0;
+  transform: translateY(-25%) rotate(45deg);
+}
+.selector-modelo[open] summary::after { transform: translateY(25%) rotate(225deg); }
+.selector-modelo-panel {
+  position: absolute;
+  z-index: 2;
+  top: calc(100% + .35rem);
+  inset-inline: 0;
+  padding: .45rem;
+  border: 1px solid var(--borde);
+  border-radius: var(--radio-sm);
+  background: var(--fondo);
+  box-shadow: 0 8px 22px rgb(0 0 0 / .24);
+}
 .selector-modelo-panel input { width: 100%; }
-.selector-modelo-lista { max-height: 13rem; overflow-y: auto; margin-top: .25rem; }
+.selector-modelo-lista { max-height: min(13rem, 35dvh); overflow-y: auto; margin-top: .25rem; }
 .selector-modelo-lista button { display: flex; justify-content: space-between; width: 100%; text-align: left; padding: .45rem .55rem; }
 .selector-modelo-lista button[hidden] { display: none; }
 .selector-modelo-lista button[aria-pressed="true"] { outline: 1px solid currentColor; outline-offset: -1px; }

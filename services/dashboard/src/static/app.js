@@ -1211,11 +1211,17 @@ document.querySelectorAll("[data-configuracion-modelo]").forEach((panel) => {
   }
 
   busqueda.addEventListener("input", filtrar);
+  const modal = selector.closest("dialog");
+  modal?.addEventListener("pointerdown", (evento) => {
+    if (selector.open && !selector.contains(evento.target)) selector.open = false;
+  });
+  modal?.addEventListener("close", () => { selector.open = false; });
   selector.addEventListener("toggle", () => {
     if (selector.open) {
       busqueda.value = "";
       filtrar();
-      busqueda.focus();
+      selector.querySelector(".selector-modelo-lista").scrollTop = 0;
+      busqueda.focus({ preventScroll: true });
     }
   });
   selector.addEventListener("keydown", (evento) => {
