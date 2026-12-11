@@ -11,8 +11,7 @@ Tres cosas distintas que antes se llamaban todas «cliente»:
 * **Base de Control** es la PLATAFORMA. Es la marca del panel y no cambia.
 * Un **proyecto** es cada uno de nuestros clientes (hoy «Escuela de Manejo»):
   su número de WhatsApp, su bot y su conocimiento. Un proyecto tiene
-  **un único usuario asignado** — no varios: quien lo administra es una persona,
-  con su nombre, y esa cuenta es su llave.
+  **cuentas de acceso individuales** para las personas que lo administran.
 * Un **cliente** es la persona que le escribe al bot. Solo aparece dentro del
   panel de un proyecto.
 

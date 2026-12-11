@@ -258,7 +258,8 @@ def _ingresar(cliente_http, usuario: str, password: str, rol: str):
     cuenta = usuarios.crear(usuario, password, rol, debe_cambiar=False)
     if rol == "cliente":
         proyecto = pool.consultar_uno(
-            "SELECT id FROM clientes_whatsapp WHERE usuario_id IS NULL ORDER BY id LIMIT 1"
+            "SELECT id FROM clientes_whatsapp c WHERE NOT EXISTS "
+            "(SELECT 1 FROM dashboard_usuarios u WHERE u.proyecto_id = c.id) ORDER BY id LIMIT 1"
         )
         if proyecto:
             clientes_whatsapp.vincular_cuenta(proyecto["id"], cuenta["id"])

@@ -4,6 +4,8 @@ import hashlib
 import secrets
 from typing import Any
 
+from psycopg2.errors import UniqueViolation
+
 from src.core import security
 from src.core.config import settings
 from src.db import pool
@@ -30,33 +32,29 @@ def listar() -> list[dict[str, Any]]:
                u.creado_en, u.ultimo_acceso,
                c.id AS negocio_id, c.nombre AS negocio
         FROM dashboard_usuarios u
-        LEFT JOIN clientes_whatsapp c ON c.usuario_id = u.id
+        LEFT JOIN clientes_whatsapp c ON c.id = u.proyecto_id
         ORDER BY u.rol, u.usuario
         """
     )
 
 
-def listar_negocios_sin_vincular(incluir_id: int | None = None) -> list[dict[str, Any]]:
-    """Cuentas de negocio que todavía no son de ningún cliente.
-
-    `incluir_id` deja además la cuenta ya vinculada a ESTE cliente, para que el
-    desplegable de su perfil muestre lo que tiene puesto y no aparezca vacío.
-    """
+def listar_negocios_sin_vincular() -> list[dict[str, Any]]:
     return pool.consultar(
-        """
-        SELECT u.id, u.usuario, u.activo
-        FROM dashboard_usuarios u
-        LEFT JOIN clientes_whatsapp c ON c.usuario_id = u.id
-        WHERE u.rol = 'cliente' AND (c.id IS NULL OR u.id = %s)
-        ORDER BY u.usuario
-        """,
-        (incluir_id,),
+        "SELECT id, usuario, activo FROM dashboard_usuarios "
+        "WHERE rol = 'cliente' AND proyecto_id IS NULL ORDER BY usuario",
+    )
+
+
+def cuentas_del_proyecto(proyecto_id: int) -> list[dict[str, Any]]:
+    return pool.consultar(
+        "SELECT id, usuario, activo FROM dashboard_usuarios WHERE proyecto_id = %s ORDER BY usuario",
+        (proyecto_id,),
     )
 
 
 def obtener(usuario_id: int) -> dict[str, Any] | None:
     return pool.consultar_uno(
-        "SELECT id, usuario, rol, activo, debe_cambiar_password FROM dashboard_usuarios WHERE id = %s",
+        "SELECT id, usuario, rol, activo, debe_cambiar_password, proyecto_id FROM dashboard_usuarios WHERE id = %s",
         (usuario_id,),
     )
 
@@ -72,34 +70,23 @@ def generar_password() -> str:
     return secrets.token_urlsafe(12)
 
 
-def crear_para_recepcion(proyecto_id: int, usuario: str, password: str) -> None:
-    """Alta y vínculo en una sola transacción para el perfil recién creado."""
+def crear_para_proyecto(proyecto_id: int, usuario: str, password: str) -> dict[str, Any]:
+    """Crea una cuenta vinculada, con cambio de contraseña en el primer ingreso."""
     usuario = usuario.strip()
-    if not usuario:
-        raise ValueError("Ingrese un nombre de usuario.")
-    password_hash = security.hashear_password(password)
-    with pool.conexion(autocommit=False) as conn:
-        with conn, conn.cursor() as cur:
-            cur.execute(
-                "SELECT usuario_id FROM clientes_whatsapp "
-                "WHERE id = %s AND modo_atencion = 'recepcion_simple' FOR UPDATE",
-                (int(proyecto_id),),
-            )
-            proyecto = cur.fetchone()
-            if not proyecto or proyecto[0] is not None:
-                raise ValueError("El proyecto no está disponible para una cuenta nueva.")
-            cur.execute(
-                "INSERT INTO dashboard_usuarios (usuario, password_hash, rol, debe_cambiar_password) "
-                "VALUES (%s, %s, %s, TRUE) ON CONFLICT DO NOTHING RETURNING id",
-                (usuario, password_hash, security.ROL_CLIENTE),
-            )
-            cuenta = cur.fetchone()
-            if not cuenta:
-                raise ValueError("Ya existe una cuenta con ese usuario.")
-            cur.execute(
-                "UPDATE clientes_whatsapp SET usuario_id = %s WHERE id = %s",
-                (cuenta[0], int(proyecto_id)),
-            )
+    if not usuario or len(usuario) > 80:
+        raise ValueError("Ingrese un nombre de usuario de 1 a 80 caracteres.")
+    cuenta = pool.consultar_uno(
+        """
+        INSERT INTO dashboard_usuarios (usuario, password_hash, rol, debe_cambiar_password, proyecto_id)
+        SELECT %s, %s, %s, TRUE, id FROM clientes_whatsapp WHERE id = %s
+        ON CONFLICT (usuario) DO NOTHING
+        RETURNING id, usuario
+        """,
+        (usuario, security.hashear_password(password), security.ROL_CLIENTE, proyecto_id),
+    )
+    if not cuenta:
+        raise ValueError("El nombre de usuario ya existe o el proyecto ya no está disponible.")
+    return cuenta
 
 
 def crear(usuario: str, password: str, rol: str, debe_cambiar: bool = True) -> dict[str, Any]:
@@ -115,7 +102,7 @@ def crear(usuario: str, password: str, rol: str, debe_cambiar: bool = True) -> d
     )
 
 
-def renombrar(usuario_id: int, nuevo: str) -> dict[str, Any]:
+def renombrar(usuario_id: int, nuevo: str, *, proyecto_id: int) -> dict[str, Any]:
     """Cambia el nombre con el que una cuenta ingresa.
 
     Existe porque el nombre de la cuenta se elige al crearla y hasta ahora era
@@ -128,19 +115,19 @@ def renombrar(usuario_id: int, nuevo: str) -> dict[str, Any]:
     echar a alguien del panel por corregirle una letra sería un castigo raro.
     """
     nuevo = str(nuevo or "").strip()
-    if not nuevo:
-        raise ValueError("El nombre de usuario no puede estar vacío.")
+    if not nuevo or len(nuevo) > 80:
+        raise ValueError("Ingrese un nombre de usuario de 1 a 80 caracteres.")
 
-    ocupado = buscar_por_usuario(nuevo)
-    if ocupado and ocupado["id"] != int(usuario_id):
-        raise ValueError(f"Ya existe una cuenta con el usuario «{nuevo}».")
-
-    fila = pool.consultar_uno(
-        "UPDATE dashboard_usuarios SET usuario = %s WHERE id = %s RETURNING id, usuario, rol, activo",
-        (nuevo, int(usuario_id)),
-    )
+    try:
+        fila = pool.consultar_uno(
+            "UPDATE dashboard_usuarios SET usuario = %s WHERE id = %s AND proyecto_id = %s "
+            "RETURNING id, usuario, rol, activo",
+            (nuevo, int(usuario_id), proyecto_id),
+        )
+    except UniqueViolation:
+        raise ValueError(f"Ya existe una cuenta con el usuario «{nuevo}».") from None
     if not fila:
-        raise ValueError("Esa cuenta ya no existe.")
+        raise ValueError("Esa cuenta no pertenece a este proyecto.")
     return fila
 
 

@@ -12,7 +12,7 @@
   <table>
     <thead>
       <tr>
-        <th>Proyecto</th><th>Número</th><th>Usuario asignado</th>
+        <th>Proyecto</th><th>Número</th><th>Cuentas de acceso</th>
         <th>Estado</th><th>Último evento</th><th></th>
       </tr>
     </thead>
@@ -25,8 +25,7 @@
         </td>
         <td>{{ n.numero or '—' }}</td>
         <td>
-          {% if n.cuenta %}{{ n.cuenta }}
-          {% else %}<span style="color:var(--tenue)">sin usuario</span>{% endif %}
+          {{ n.cuentas }}
         </td>
         <td><span class="estado {{ 'si' if n.activo else 'no' }}">{{ 'Activo' if n.activo else 'Inactivo' }}</span></td>
         <td>

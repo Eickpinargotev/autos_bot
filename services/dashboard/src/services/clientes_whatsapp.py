@@ -112,9 +112,12 @@ def _con_url(fila: dict[str, Any] | None) -> dict[str, Any] | None:
 def listar() -> list[dict[str, Any]]:
     filas = pool.consultar(
         """
-        SELECT c.*, u.usuario AS cuenta
+        SELECT c.*, COALESCE(u.cuentas, 0) AS cuentas
         FROM clientes_whatsapp c
-        LEFT JOIN dashboard_usuarios u ON u.id = c.usuario_id
+        LEFT JOIN (
+            SELECT proyecto_id, COUNT(*) AS cuentas
+            FROM dashboard_usuarios WHERE proyecto_id IS NOT NULL GROUP BY proyecto_id
+        ) u ON c.id = u.proyecto_id
         ORDER BY c.nombre
         """
     )
@@ -127,10 +130,7 @@ def obtener(negocio_id: int) -> dict[str, Any] | None:
     return _con_url(
         pool.consultar_uno(
             """
-            SELECT c.*, u.usuario AS cuenta, u.activo AS cuenta_activa
-            FROM clientes_whatsapp c
-            LEFT JOIN dashboard_usuarios u ON u.id = c.usuario_id
-            WHERE c.id = %s
+            SELECT * FROM clientes_whatsapp WHERE id = %s
             """,
             (int(negocio_id),),
         )
@@ -145,7 +145,10 @@ def por_usuario(usuario_id: int) -> dict[str, Any] | None:
     de ningún cliente.
     """
     return _con_url(
-        pool.consultar_uno("SELECT * FROM clientes_whatsapp WHERE usuario_id = %s", (int(usuario_id),))
+        pool.consultar_uno(
+            "SELECT c.* FROM clientes_whatsapp c JOIN dashboard_usuarios u ON u.proyecto_id = c.id WHERE u.id = %s",
+            (int(usuario_id),),
+        )
     )
 
 
@@ -339,16 +342,44 @@ def borrar_credenciales(cliente_id: int) -> int:
     )
 
 
-def vincular_cuenta(cliente_id: int, usuario_id: int | None) -> None:
-    """Ata la cuenta de acceso con la que el negocio entra a su panel.
-
-    Es lo que permite «entrar como» desde el perfil: sin cuenta vinculada no hay
-    a quién suplantar.
-    """
-    pool.ejecutar(
-        "UPDATE clientes_whatsapp SET usuario_id = %s WHERE id = %s",
-        (usuario_id, int(cliente_id)),
+def vincular_cuenta(cliente_id: int, usuario_id: int) -> None:
+    vinculada = pool.consultar_uno(
+        """
+        UPDATE dashboard_usuarios AS u
+        SET proyecto_id = c.id
+        FROM clientes_whatsapp c
+        WHERE c.id = %s AND u.id = %s AND u.rol = 'cliente'
+          AND (u.proyecto_id IS NULL OR u.proyecto_id = c.id)
+        RETURNING u.id
+        """,
+        (int(cliente_id), int(usuario_id)),
     )
+    if not vinculada:
+        raise ValueError("La cuenta no está disponible para este proyecto.")
+
+
+def desvincular_cuenta(cliente_id: int, usuario_id: int) -> None:
+    cuenta = pool.consultar_uno(
+        """
+        WITH desvinculada AS (
+            UPDATE dashboard_usuarios SET proyecto_id = NULL
+            WHERE proyecto_id = %s AND id = %s
+            RETURNING id
+        ), sesiones AS (
+            DELETE FROM dashboard_sesiones s USING desvinculada u WHERE s.usuario_id = u.id
+        ), suplantaciones AS (
+            UPDATE dashboard_sesiones s SET suplantando_a = NULL FROM desvinculada u
+            WHERE s.suplantando_a = u.id AND s.usuario_id <> u.id
+        ), auditoria AS (
+            UPDATE accesos_suplantacion a SET fin_en = NOW() FROM desvinculada u
+            WHERE a.objetivo_id = u.id AND a.fin_en IS NULL
+        )
+        SELECT id FROM desvinculada
+        """,
+        (int(cliente_id), int(usuario_id)),
+    )
+    if not cuenta:
+        raise ValueError("Esa cuenta no pertenece a este proyecto.")
 
 
 def actualizar_numero(cliente_id: int, numero: str) -> int:

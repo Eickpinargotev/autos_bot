@@ -74,15 +74,14 @@ def negocio_detalle(request: Request, negocio_id: int, usuario=Depends(security.
         # Las fechas de esta página son de este proyecto: se muestran en SU hora.
         proyecto=negocio,
         resumen=clientes_whatsapp.resumen_actividad(negocio_id),
-        cuentas=usuarios.listar_negocios_sin_vincular(negocio.get("usuario_id")),
+        cuentas=usuarios.cuentas_del_proyecto(negocio_id),
+        cuentas_disponibles=usuarios.listar_negocios_sin_vincular(),
+        abrir_cuentas=request.query_params.get("seccion") == "cuentas",
         eventos=clientes_whatsapp.EVENTOS_REQUERIDOS,
         eventos_no=clientes_whatsapp.EVENTOS_DESACONSEJADOS,
         zonas=clientes_whatsapp.ZONAS_HORARIAS,
         ajustes=settings,
         estado_wasender=clientes_whatsapp.estado_wasender(negocio.get("wasender_api_key", "")),
-        # Se muestra una sola vez, justo después de crear la cuenta del cliente.
-        nueva_cuenta=request.query_params.get("nueva_cuenta", ""),
-        nueva_password=request.query_params.get("nueva_password", ""),
         # Último tramo de la miga: «Clientes › Escuela de manejo», con «Clientes»
         # llevando de vuelta al listado.
         miga_final=negocio["nombre"],
@@ -237,110 +236,70 @@ def negocio_wasender(
     )
 
 
+def _volver_a_cuentas(negocio_id: int, *, aviso: str = "", error: str = ""):
+    mensaje = f"error={quote(error)}" if error else f"aviso={quote(aviso)}"
+    return RedirectResponse(f"/admin/negocios/{negocio_id}?seccion=cuentas&{mensaje}", status_code=303)
+
+
 @router.post("/negocios/{negocio_id}/cuenta")
 def negocio_cuenta(
-    request: Request,
-    negocio_id: int,
-    csrf: str = Form(""),
-    usuario_id: str = Form(""),
-    usuario=Depends(security.requiere_admin),
+    request: Request, negocio_id: int, usuario_id: int = Form(...),
+    csrf: str = Form(""), usuario=Depends(security.requiere_admin),
 ):
-    """Vincula la cuenta de acceso con la que el negocio entra a su panel."""
     security.verificar_csrf(request, csrf)
-    clientes_whatsapp.vincular_cuenta(negocio_id, int(usuario_id) if usuario_id.isdigit() else None)
-    return RedirectResponse(
-        f"/admin/negocios/{negocio_id}?aviso={quote('Cuenta de acceso actualizada')}", status_code=303
-    )
+    try:
+        clientes_whatsapp.vincular_cuenta(negocio_id, usuario_id)
+    except ValueError as error:
+        return _volver_a_cuentas(negocio_id, error=str(error))
+    return _volver_a_cuentas(negocio_id, aviso="Cuenta vinculada")
 
 
 @router.post("/negocios/{negocio_id}/cuenta/crear")
 def negocio_cuenta_crear(
-    request: Request,
-    negocio_id: int,
-    csrf: str = Form(""),
-    nombre: str = Form(...),
-    usuario=Depends(security.requiere_admin),
+    request: Request, negocio_id: int, nombre: str = Form(...),
+    csrf: str = Form(""), usuario=Depends(security.requiere_admin),
 ):
-    """Crea la cuenta con la que ESTE cliente entra a su panel, y se la vincula.
-
-    Antes había que ir a «Cuentas de acceso», crear un usuario suelto, volver al
-    perfil y vincularlo desde un desplegable. Eran tres pantallas para una sola
-    idea —«este cliente necesita entrar»—, y el desplegable no explicaba de qué
-    cuenta hablaba. La contraseña se muestra una vez, como en el alta normal.
-    """
     security.verificar_csrf(request, csrf)
     negocio = clientes_whatsapp.obtener(negocio_id)
     if not negocio:
         raise HTTPException(status_code=404, detail="Ese proyecto no existe")
-    if negocio.get("modo_atencion") == "recepcion_simple":
-        password = usuarios.generar_password()
-        try:
-            usuarios.crear_para_recepcion(negocio_id, nombre, password)
-        except ValueError as error:
-            return RedirectResponse(f"/admin/negocios/{negocio_id}?error={quote(str(error))}", status_code=303)
-        respuesta = render(
-            request, "_cuenta_recepcion_creada.html", usuario,
-            negocio=negocio, cuenta_nueva=nombre.strip(), password_provisional=password,
-        )
-        respuesta.headers["Cache-Control"] = "no-store"
-        return respuesta
-
-    nombre = nombre.strip()
-    if usuarios.buscar_por_usuario(nombre):
-        return RedirectResponse(
-            f"/admin/negocios/{negocio_id}?error={quote('Ya existe una cuenta con ese usuario')}",
-            status_code=303,
-        )
-
     password = usuarios.generar_password()
     try:
-        cuenta = usuarios.crear(nombre, password, security.ROL_NEGOCIO)
-    except ValueError as e:
-        return RedirectResponse(f"/admin/negocios/{negocio_id}?error={quote(str(e))}", status_code=303)
-
-    clientes_whatsapp.vincular_cuenta(negocio_id, cuenta["id"])
-    return RedirectResponse(
-        f"/admin/negocios/{negocio_id}?nueva_cuenta={quote(nombre)}&nueva_password={quote(password)}"
-        f"&aviso={quote('Cuenta creada. Cópiale la contraseña ahora: no se vuelve a mostrar.')}",
-        status_code=303,
+        cuenta = usuarios.crear_para_proyecto(negocio_id, nombre, password)
+    except ValueError as error:
+        return _volver_a_cuentas(negocio_id, error=str(error))
+    respuesta = render(
+        request, "_cuenta_provisional.html", usuario,
+        negocio=negocio, cuenta_nueva=cuenta["usuario"], password_provisional=password,
     )
+    respuesta.headers["Cache-Control"] = "no-store"
+    return respuesta
 
 
 @router.post("/negocios/{negocio_id}/cuenta/renombrar")
 def negocio_cuenta_renombrar(
-    request: Request,
-    negocio_id: int,
-    csrf: str = Form(""),
-    usuario_id: int = Form(...),
-    nombre: str = Form(...),
-    usuario=Depends(security.requiere_admin),
+    request: Request, negocio_id: int, usuario_id: int = Form(...), nombre: str = Form(...),
+    csrf: str = Form(""), usuario=Depends(security.requiere_admin),
 ):
-    """Cambia el nombre de la cuenta con la que este proyecto ingresa.
-
-    Va aquí, en el perfil del proyecto, y no en «Cuentas de acceso»: el nombre de
-    usuario es de este proyecto, y es donde se está mirando cuando uno se da
-    cuenta de que dice «Cliente Germán» en vez del nombre de la persona.
-
-    Se comprueba que la cuenta sea la de ESTE proyecto: sin eso, el id del
-    formulario permitiría renombrar la cuenta de cualquier otro desde aquí.
-    """
     security.verificar_csrf(request, csrf)
-    negocio = clientes_whatsapp.obtener(negocio_id)
-    if not negocio or negocio.get("usuario_id") != usuario_id:
-        return RedirectResponse(
-            f"/admin/negocios/{negocio_id}?error={quote('Esa cuenta no es de este proyecto')}",
-            status_code=303,
-        )
-
     try:
-        cuenta = usuarios.renombrar(usuario_id, nombre)
-    except ValueError as e:
-        return RedirectResponse(f"/admin/negocios/{negocio_id}?error={quote(str(e))}", status_code=303)
+        cuenta = usuarios.renombrar(usuario_id, nombre, proyecto_id=negocio_id)
+    except ValueError as error:
+        return _volver_a_cuentas(negocio_id, error=str(error))
+    return _volver_a_cuentas(negocio_id, aviso=f"La cuenta ahora ingresa como «{cuenta['usuario']}»")
 
-    aviso = "La cuenta ahora ingresa como «%s»" % cuenta["usuario"]
-    return RedirectResponse(
-        f"/admin/negocios/{negocio_id}?aviso={quote(aviso)}", status_code=303
-    )
+
+@router.post("/negocios/{negocio_id}/cuenta/desvincular")
+def negocio_cuenta_desvincular(
+    request: Request, negocio_id: int, usuario_id: int = Form(...),
+    csrf: str = Form(""), usuario=Depends(security.requiere_admin),
+):
+    security.verificar_csrf(request, csrf)
+    try:
+        clientes_whatsapp.desvincular_cuenta(negocio_id, usuario_id)
+    except ValueError as error:
+        return _volver_a_cuentas(negocio_id, error=str(error))
+    return _volver_a_cuentas(negocio_id, aviso="Cuenta desvinculada")
 
 
 @router.post("/negocios/{negocio_id}/regenerar")

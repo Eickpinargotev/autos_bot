@@ -19,26 +19,14 @@
     <a class="boton mini" href="/admin/negocios/{{ negocio.id }}/prompts.json" download>Descargar prompts</a>
     <a class="boton mini" href="/admin/negocios/{{ negocio.id }}/preguntas">Auditar preguntas</a>
     <button class="boton mini" data-abre="dlg-config">Configuración</button>
-    {% if negocio.usuario_id %}
-    <button class="boton mini" data-abre="dlg-entrar">Entrar a su cuenta</button>
+    {% if cuentas | selectattr("activo") | list %}
+    <button class="boton mini" data-abre="dlg-entrar">Entrar a una cuenta</button>
     {% endif %}
     <button class="icono-accion peligro" data-abre="dlg-eliminar" title="Eliminar proyecto" aria-label="Eliminar proyecto">
       {{ iconos.icono('basura') }}
     </button>
   </div>
 </div>
-
-{% if nueva_password %}
-<div class="panel" style="border-color: var(--acento)">
-  <strong>Contraseña de «{{ nueva_cuenta }}»</strong>
-  <p class="sub" style="margin:6px 0">
-    Se muestra una sola vez. Cópiala ahora y pásasela a su usuario; después solo queda
-    guardada cifrada y la única salida es generar otra. Al entrar por primera vez
-    tendrá que elegir una suya.
-  </p>
-  <span class="credencial" data-copiar>{{ nueva_password }}</span>
-</div>
-{% endif %}
 
 <div data-vivo="uso reportes" data-refrescar="/admin/negocios/{{ negocio.id }}/resumen">
   {% include "_negocio_resumen.html" %}
@@ -50,7 +38,7 @@
    son la misma cosa: lo que hay que pegar en el proveedor y lo que el proveedor
    entrega. Tenerlos separados obligaba a saltar entre ventanas para configurar
    un solo servicio. #}
-<dialog class="flotante ancha" id="dlg-config">
+<dialog class="flotante ancha" id="dlg-config" {% if abrir_cuentas %}data-abrir-al-cargar{% endif %}>
   <div class="cabecera">
     <h2>Configuración de {{ negocio.nombre }}</h2>
     <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
@@ -58,16 +46,16 @@
 
   <div class="dialogo-secciones" data-pestanas>
     <nav class="dialogo-nav">
-      <button type="button" class="activo" data-pestana="cfg-general">General</button>
+      <button type="button" class="{{ '' if abrir_cuentas else 'activo' }}" data-pestana="cfg-general">General</button>
       <button type="button" data-pestana="cfg-whatsapp">WhatsApp</button>
-      <button type="button" data-pestana="cfg-acceso">Usuario</button>
+      <button type="button" class="{{ 'activo' if abrir_cuentas else '' }}" data-pestana="cfg-acceso">Cuentas de acceso</button>
       <button type="button" data-pestana="cfg-telegram">Telegram</button>
     </nav>
 
     <div class="dialogo-cuerpo">
 
       {# --- General --- #}
-      <section id="cfg-general" data-panel>
+      <section id="cfg-general" data-panel {% if abrir_cuentas %}hidden{% endif %}>
         <form method="post" action="/admin/negocios/{{ negocio.id }}/config">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <div style="margin-bottom:12px">
@@ -184,72 +172,59 @@
         </div>
       </section>
 
-      {# --- Usuario del proyecto ---
-         UN proyecto, UN usuario. No es una lista de cuentas con permisos: la
-         persona que administra este proyecto es una, y esta cuenta es su llave.
-         Por eso cuando ya existe no se ofrece «vincular otra» —eso sugería que
-         podía haber varias— sino lo que de verdad hace falta: corregirle el
-         nombre y darle contraseña nueva. #}
-      <section id="cfg-acceso" data-panel hidden>
-        {% if negocio.cuenta %}
-        <p class="sub" style="margin-top:0">
-          Este proyecto lo administra <strong>{{ negocio.cuenta }}</strong>, y es su
-          único usuario. Tú puedes entrar a ese panel sin su contraseña —aunque él la
-          cambie— y el acceso queda registrado.
-        </p>
-
-        <form method="post" action="/admin/negocios/{{ negocio.id }}/cuenta/renombrar">
-          <input type="hidden" name="csrf" value="{{ csrf }}">
-          <input type="hidden" name="usuario_id" value="{{ negocio.usuario_id }}">
-          <label for="cuenta-renombrar">Nombre de usuario</label>
+      <section id="cfg-acceso" data-panel {% if not abrir_cuentas %}hidden{% endif %}>
+        {% if abrir_cuentas and error %}<p class="mensaje error" role="alert">{{ error }}</p>{% endif %}
+        {% if abrir_cuentas and aviso %}<p class="mensaje aviso" role="status">{{ aviso }}</p>{% endif %}
+        {% for cuenta in cuentas %}
+        <div class="panel">
           <div class="linea">
-            <input id="cuenta-renombrar" name="nombre" required style="flex:1" value="{{ negocio.cuenta }}">
-            <button class="mini">Guardar nombre</button>
+            <strong>{{ cuenta.usuario }}</strong>
+            {% if not cuenta.activo %}<span class="pastilla">Inactiva</span>{% endif %}
           </div>
-          <p class="sub" style="margin:6px 0 0">
-            Es el nombre con el que ingresa. Sus sesiones abiertas siguen valiendo.
-          </p>
-        </form>
-
-        <hr class="separador">
-
-        <div class="linea">
-          <button class="boton mini" type="button" data-abre="dlg-entrar">Entrar a su cuenta</button>
-          <form method="post" action="/admin/usuarios/{{ negocio.usuario_id }}/password">
+          <form method="post" action="/admin/negocios/{{ negocio.id }}/cuenta/renombrar">
             <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button class="mini">Restablecer su contraseña</button>
+            <input type="hidden" name="usuario_id" value="{{ cuenta.id }}">
+            <label for="cuenta-renombrar-{{ cuenta.id }}">Nombre de usuario</label>
+            <div class="linea">
+              <input id="cuenta-renombrar-{{ cuenta.id }}" name="nombre" maxlength="80"
+                     required style="flex:1" value="{{ cuenta.usuario }}">
+              <button class="mini">Guardar nombre</button>
+            </div>
           </form>
-          <span style="flex:1"></span>
-          <button class="mini peligro" type="button" data-abre="dlg-desvincular">Desvincular</button>
+          <div class="linea">
+            <form method="post" action="/admin/usuarios/{{ cuenta.id }}/password">
+              <input type="hidden" name="csrf" value="{{ csrf }}">
+              <button class="mini">Restablecer contraseña</button>
+            </form>
+            <button class="mini peligro" type="button" data-abre="dlg-desvincular-{{ cuenta.id }}">Desvincular</button>
+          </div>
         </div>
-
         {% else %}
-        <p class="sub" style="margin-top:0">
-          Este proyecto todavía no tiene usuario. Créalo aquí: la contraseña se genera
-          sola y se muestra <strong>una sola vez</strong> para que se la pases.
-          Pon el nombre de la persona, no el del proyecto.
-        </p>
+        <p class="sub">Este proyecto todavía no tiene cuentas de acceso.</p>
+        {% endfor %}
+
         <form method="post" action="/admin/negocios/{{ negocio.id }}/cuenta/crear">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <label for="cuenta-nombre">Usuario</label>
+          <label for="cuenta-nombre">Nuevo usuario</label>
           <div class="linea">
-            <input id="cuenta-nombre" name="nombre" required style="flex:1" placeholder="Enrique">
+            <input id="cuenta-nombre" name="nombre" required maxlength="80" style="flex:1">
             <button class="primario">Crear usuario</button>
           </div>
         </form>
 
-        {% if cuentas %}
+        {% if cuentas_disponibles %}
         <hr class="separador">
-        <p class="sub">O usa una cuenta que ya exista y todavía no sea de ningún proyecto.</p>
-        <form method="post" action="/admin/negocios/{{ negocio.id }}/cuenta" class="linea">
+        <form method="post" action="/admin/negocios/{{ negocio.id }}/cuenta">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <select name="usuario_id" style="flex:1">
-            <option value="">— elige una —</option>
-            {% for c in cuentas %}<option value="{{ c.id }}">{{ c.usuario }}</option>{% endfor %}
-          </select>
-          <button class="mini">Vincular</button>
+          <label for="cuenta-vincular">Cuenta sin proyecto</label>
+          <div class="linea">
+            <select id="cuenta-vincular" name="usuario_id" required style="flex:1">
+              <option value="">Elige una cuenta</option>
+              {% for cuenta in cuentas_disponibles %}<option value="{{ cuenta.id }}">{{ cuenta.usuario }}</option>{% endfor %}
+            </select>
+            <button class="mini">Vincular</button>
+          </div>
         </form>
-        {% endif %}
         {% endif %}
       </section>
 
@@ -298,50 +273,42 @@
   </div>
 </dialog>
 
-{# El aviso de que vas a entrar a la cuenta de otro no puede ser un confirm()
-   del navegador: es una acción que queda registrada y conviene leerla. #}
-{% if negocio.usuario_id %}
+{% if cuentas | selectattr("activo") | list %}
 <dialog class="flotante" id="dlg-entrar">
   <div class="cabecera">
-    <h2>Entrar a la cuenta de {{ negocio.cuenta }}</h2>
+    <h2>Entrar a una cuenta de {{ negocio.nombre }}</h2>
     <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
   </div>
   <div class="cuerpo">
-    <p style="margin-top:0">
-      Vas a ver el panel tal como lo ve ese usuario, y <strong>cualquier cambio que
-      hagas quedará a nombre de su cuenta</strong>. El acceso se registra.
-      Para volver a la tuya, el aviso de arriba tiene el botón.
-    </p>
-    <form method="post" action="/admin/usuarios/{{ negocio.usuario_id }}/entrar"
-          class="linea" style="justify-content:flex-end">
+    <p>El acceso queda registrado. Los cambios se aplican con los permisos de la cuenta elegida.</p>
+    {% for cuenta in cuentas if cuenta.activo %}
+    <form method="post" action="/admin/usuarios/{{ cuenta.id }}/entrar" class="linea">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="mini" type="button" data-cierra>Cancelar</button>
-      <button class="primario">Entrar</button>
+      <button class="boton mini">Entrar como {{ cuenta.usuario }}</button>
     </form>
+    {% endfor %}
   </div>
 </dialog>
 {% endif %}
 
-{% if negocio.usuario_id %}
-<dialog class="flotante" id="dlg-desvincular">
+{% for cuenta in cuentas %}
+<dialog class="flotante" id="dlg-desvincular-{{ cuenta.id }}">
   <div class="cabecera">
-    <h2>¿Desvincular a {{ negocio.cuenta }}?</h2>
+    <h2>¿Desvincular a {{ cuenta.usuario }}?</h2>
     <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
   </div>
   <div class="cuerpo">
-    <p style="margin-top:0">
-      El proyecto se queda <strong>sin nadie que pueda entrar a su panel</strong> hasta
-      que le asignes otro usuario. La cuenta no se borra: queda suelta, sin proyecto.
-    </p>
-    <form method="post" action="/admin/negocios/{{ negocio.id }}/cuenta" class="linea" style="justify-content:flex-end">
+    <p>Se cerrarán sus sesiones y la cuenta quedará disponible para volver a vincularla.</p>
+    <form method="post" action="/admin/negocios/{{ negocio.id }}/cuenta/desvincular"
+          class="linea" style="justify-content:flex-end">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="usuario_id" value="">
+      <input type="hidden" name="usuario_id" value="{{ cuenta.id }}">
       <button class="mini" type="button" data-cierra>Cancelar</button>
       <button class="primario">Sí, desvincular</button>
     </form>
   </div>
 </dialog>
-{% endif %}
+{% endfor %}
 
 <dialog class="flotante" id="dlg-eliminar">
   <div class="cabecera">
