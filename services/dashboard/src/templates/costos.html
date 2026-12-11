@@ -3,14 +3,11 @@
 
 {% block contenido %}
 <h1>Consumo real</h1>
-<p class="sub">
-  Costos reales acumulados de los proveedores. Estas cifras son internas y no
-  se muestran al dueño de ningún proyecto.
-</p>
+<p class="sub">Costos internos de {{ nombre_proyecto }}.</p>
 
 {% include "_costos_historico.html" %}
 
-<div data-vivo="uso" data-refrescar="/admin/costos/totales" data-cada="5000">
+<div data-vivo="uso" data-refrescar="{{ url_costos }}/totales" data-cada="5000">
   {% include "_costos_totales.html" %}
 </div>
 {% endblock %}

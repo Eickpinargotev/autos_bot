@@ -250,7 +250,7 @@ FRAGMENTOS_DEL_NEGOCIO = (
 
 FRAGMENTOS_DEL_ADMIN = (
     ("/admin/incidencias", "/admin/incidencias/lista"),
-    ("/admin/costos", "/admin/costos/totales"),
+    ("/admin/negocios/1/costos", "/admin/negocios/1/costos/totales"),
 )
 
 

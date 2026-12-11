@@ -62,12 +62,6 @@ SECCIONES_ADMIN: list[dict[str, Any]] = [
             {"etiqueta": "Incidencias", "url": "/admin/incidencias", "icono": "alerta"},
         ],
     },
-    {
-        "titulo": "Costos internos",
-        "paginas": [
-            {"etiqueta": "Consumo real", "url": "/admin/costos", "icono": "panel"},
-        ],
-    },
     # La sección «Sistema» (cuentas, ajustes, mi cuenta) NO va aquí: vive en el
     # menú de la cuenta, al pie del lateral. Estaba en los dos sitios a la vez.
 ]

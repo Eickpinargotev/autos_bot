@@ -64,7 +64,16 @@ def _cobertura_mensajes(ahora: datetime) -> dict[str, Any] | None:
     )
 
 
-def historico_real_diario(ahora: datetime | None = None) -> list[dict[str, Any]]:
+def proyectos_de_consumo(proyecto_id: int | None = None) -> list[dict[str, Any]]:
+    return pool.consultar(
+        "SELECT id, nombre FROM clientes_whatsapp WHERE (%s::integer IS NULL OR id = %s) ORDER BY nombre, id",
+        (proyecto_id, proyecto_id),
+    )
+
+
+def historico_real_diario(
+    ahora: datetime | None = None, *, proyecto_id: int | None = None,
+) -> list[dict[str, Any]]:
     """Compara el costo registrado con los mensajes entrantes auditados."""
     zona = ZONA_CONSUMO
     ahora = datetime.now(zona) if ahora is None else ahora.astimezone(zona)
@@ -77,11 +86,11 @@ def historico_real_diario(ahora: datetime | None = None) -> list[dict[str, Any]]
                CASE WHEN categoria = 'llm' THEN COALESCE(NULLIF(modelo, ''), 'Sin modelo registrado') END AS modelo,
                SUM(costo_real_microusd) AS costo, COUNT(*) AS eventos
         FROM uso_eventos
-        WHERE ts >= %s AND ts < %s
+        WHERE ts >= %s AND ts < %s AND (%s::integer IS NULL OR proyecto_id = %s)
         GROUP BY 1, 2
         ORDER BY costo DESC, modelo
         """,
-        (zona.key, inicio, ahora),
+        (zona.key, inicio, ahora, proyecto_id, proyecto_id),
     )
     cobertura = _cobertura_mensajes(ahora)
     primer_dia = None
@@ -99,9 +108,10 @@ def historico_real_diario(ahora: datetime | None = None) -> list[dict[str, Any]]
                 SELECT (occurred_at AT TIME ZONE %s)::date AS fecha, COUNT(*) AS mensajes
                 FROM conversation_audit
                 WHERE event_type = 'message_received' AND occurred_at >= %s AND occurred_at < %s
+                  AND (%s::integer IS NULL OR proyecto_id = %s)
                 GROUP BY 1
                 """,
-                (zona.key, max(inicio, registrado_desde), ahora),
+                (zona.key, max(inicio, registrado_desde), ahora, proyecto_id, proyecto_id),
             )
         }
 
@@ -131,12 +141,12 @@ def historico_real_diario(ahora: datetime | None = None) -> list[dict[str, Any]]
     return list(dias.values())
 
 
-def diagnostico_real_diario() -> dict[str, Any]:
+def diagnostico_real_diario(proyecto_id: int | None = None) -> dict[str, Any]:
     """Exporta agregados de consumo y actividad, sin datos de contactos."""
     ahora = datetime.now(ZONA_CONSUMO)
-    diario = historico_real_diario(ahora)
+    diario = historico_real_diario(ahora, proyecto_id=proyecto_id)
     primera_fecha = datetime.fromisoformat(diario[0]["fecha"]).replace(tzinfo=ZONA_CONSUMO)
-    proyectos = pool.consultar("SELECT id, nombre FROM clientes_whatsapp ORDER BY id")
+    proyectos = proyectos_de_consumo(proyecto_id)
     uso = pool.consultar(
         """
         SELECT (ts AT TIME ZONE %s)::date AS fecha, proyecto_id, canal, categoria, origen, modelo,
@@ -146,11 +156,11 @@ def diagnostico_real_diario() -> dict[str, Any]:
                SUM(tokens_salida) AS tokens_salida,
                SUM(costo_real_microusd) AS costo_real_microusd
         FROM uso_eventos
-        WHERE ts >= %s AND ts < %s
+        WHERE ts >= %s AND ts < %s AND (%s::integer IS NULL OR proyecto_id = %s)
         GROUP BY 1, 2, 3, 4, 5, 6
         ORDER BY 1, 2, 3, 4, 5, 6
         """,
-        (ZONA_CONSUMO.key, primera_fecha, ahora),
+        (ZONA_CONSUMO.key, primera_fecha, ahora, proyecto_id, proyecto_id),
     )
     cobertura = _cobertura_mensajes(ahora)
     actividad = []
@@ -162,15 +172,17 @@ def diagnostico_real_diario() -> dict[str, Any]:
                    COUNT(*) FILTER (WHERE event_type = 'decision') AS entradas_flujo_publicidad
             FROM conversation_audit
             WHERE occurred_at >= %s AND occurred_at < %s
+              AND (%s::integer IS NULL OR proyecto_id = %s)
               AND (event_type = 'message_received'
                    OR (event_type = 'decision' AND metadata->>'branch' = 'advertising'))
             GROUP BY 1, 2, 3
             ORDER BY 1, 2, 3
             """,
-            (ZONA_CONSUMO.key, max(primera_fecha, cobertura["desde"]), ahora),
+            (ZONA_CONSUMO.key, max(primera_fecha, cobertura["desde"]), ahora, proyecto_id, proyecto_id),
         )
     return {
         "zona_horaria": ZONA_CONSUMO.key,
+        "proyecto_id": proyecto_id,
         "generado_en": ahora,
         "cobertura_auditoria_desde": cobertura["desde"] if cobertura else None,
         "notas": {
