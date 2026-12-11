@@ -35,7 +35,9 @@ from src.application.fragment_catalog import (
 from src.application.rag_service import RagAnswer, RagService
 from src.application.unified_agent import (
     RAG_TOKEN,
-    SAFE_CLARIFY_MESSAGE,
+    QUOTA_HANDOFF_SOURCE,
+    SERVICE_UNAVAILABLE_MESSAGE,
+    aclaracion_segura,
     AgentDecision,
     SpecialistAgent,
     SupervisorAgent,
@@ -255,7 +257,7 @@ class AgentPipeline:
         ):
             decision = AgentDecision(
                 action="reply",
-                messages=[SAFE_CLARIFY_MESSAGE],
+                messages=[aclaracion_segura(state["neutro"])],
                 pending="Qué servicio necesita el cliente",
                 source="guardrail_reroute",
             )
@@ -275,7 +277,7 @@ class AgentPipeline:
             destinos = {codigo: nombre for codigo, nombre in state["agentes"].items() if codigo != area}
             agente = agente.en_proyecto(
                 destinos if historico else {}, rag=state["rag_habilitado"],
-                neutro=not historico, publicidad=historico, devolver=True,
+                neutro=not historico, publicidad=historico, devolver=True, recepcion_simple=state["neutro"],
             )
         decision = agente.decide(
             state["text"],
@@ -618,7 +620,13 @@ class AgentPipeline:
         turn = state["turn"]
         replies = turn.replies or [self.HANDOFF_DEFAULT_MESSAGE]
         reason = decision.report or f"El agente derivó a un asesor: {state['text'][:240]}"
-        self._create_report_and_block(state["channel"], state["user_id"], state.get("user_name") or "", state["stored"], reason)
+        confirmar = decision.source == QUOTA_HANDOFF_SOURCE
+        creado, error = self._create_report_and_block(
+            state["channel"], state["user_id"], state.get("user_name") or "", state["stored"], reason,
+            confirmar=confirmar,
+        )
+        if confirmar and not creado:
+            return {"replies": [SERVICE_UNAVAILABLE_MESSAGE] if error else []}
         return {"replies": replies}
 
     def _close(self, state: AgentGraphState) -> AgentGraphState:
@@ -634,7 +642,7 @@ class AgentPipeline:
         if modo == "desactivada" or (
             modo == "conversacional" and publicidad_ya_atendida(state["channel"], state["user_id"])
         ):
-            return {"replies": [SAFE_CLARIFY_MESSAGE]}
+            return {"replies": [aclaracion_segura(state["neutro"])]}
 
         city_text = state["decision"].city or state["text"]
         user_name = state.get("user_name") or "Desconocido"
@@ -668,17 +676,24 @@ class AgentPipeline:
         user_name: str,
         stored: ConversationState,
         reason: str,
+        *,
+        confirmar: bool = False,
     ):
         channel = Channel(channel_value)
-        ReportRepository.create_report(
-            nombre=(user_name if user_name and user_name != "Desconocido" else stored.user_name),
-            numero=user_id,
-            problema=f"[{channel.value}] {reason}",
-            link_whatsapp=f"https://wa.me/{user_id}",
-            canal=channel.value,
-        )
+        pausa = {"pause_reason": reason, "pause_hours": 12 * 24} if confirmar else {}
         with audit.scope(reason_code="agent_handoff"):
-            PostgresUserRepo().block_user(user_id, reason=reason, days=12, channel=channel)
+            resultado = ReportRepository.create_report(
+                nombre=(user_name if user_name and user_name != "Desconocido" else stored.user_name),
+                numero=user_id,
+                problema=f"[{channel.value}] {reason}",
+                link_whatsapp=f"https://wa.me/{user_id}",
+                canal=channel.value,
+                **pausa,
+            )
+            if confirmar and not resultado[0]:
+                return resultado
+            if not confirmar:
+                PostgresUserRepo().block_user(user_id, reason=reason, days=12, channel=channel)
 
         from src.application import seguimiento_service
 
@@ -687,6 +702,7 @@ class AgentPipeline:
         from src.application.runtime_context import clear_user_runtime_context
 
         clear_user_runtime_context(channel, user_id, cancel_scheduled=False, clear_reports=False)
+        return resultado
 
     @staticmethod
     def _append_history(

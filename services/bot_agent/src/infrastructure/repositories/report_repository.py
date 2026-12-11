@@ -19,7 +19,7 @@ class ReportRepository:
     @staticmethod
     def create_report(
         nombre: str, numero: str, problema: str, link_whatsapp: str, canal: str,
-        *, pause_reason: str = "",
+        *, pause_reason: str = "", pause_hours: int | None = None,
     ):
         proyecto_id = proyecto_actual()
         if not proyecto_id:
@@ -34,13 +34,17 @@ class ReportRepository:
                 contexto AS MATERIALIZED (
                     SELECT set_config('app.conversation_audit', %s, true)
                 ), pausa AS (
-                    INSERT INTO users_blocked (proyecto_id, user_id, reason)
-                    SELECT %s, %s, %s FROM contexto
-                    ON CONFLICT (proyecto_id, user_id) DO NOTHING
+                    INSERT INTO users_blocked (proyecto_id, user_id, reason, expires_at)
+                    SELECT %s, %s, %s, (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') + make_interval(hours => %s)
+                    FROM contexto
+                    ON CONFLICT (proyecto_id, user_id) DO UPDATE
+                    SET reason = EXCLUDED.reason, expires_at = EXCLUDED.expires_at
+                    WHERE EXCLUDED.expires_at IS NOT NULL
+                      AND users_blocked.expires_at <= CURRENT_TIMESTAMP AT TIME ZONE 'UTC'
                     RETURNING user_id
                 ),
             """
-            pausa_params = (audit.sql_context(), proyecto_id, subject_id(canal, numero), pause_reason)
+            pausa_params = (audit.sql_context(), proyecto_id, subject_id(canal, numero), pause_reason, pause_hours)
             origen = "FROM pausa"
         try:
             insertadas = ejecutar(

@@ -2,7 +2,9 @@ import json
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+import httpx
 import pytest
+from openai import RateLimitError
 
 from src.application import unified_agent
 from src.application.agent_pipeline import AgentPipeline
@@ -160,3 +162,70 @@ def test_rag_depende_del_interruptor_y_no_del_numero_de_agentes(monkeypatch):
         habilitado = True
         pipeline.run(CANAL, CONTACTO, "¿Cuánto cuesta?")
         buscar.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "codigo, mensaje, modo, guardado, derivado",
+    [
+        (None, "You have no credits remaining. Add credits to continue using the API.", "recepcion_simple", 1, True),
+        ("insufficient_quota", "Quota exceeded", "recepcion_simple", 1, True),
+        ("insufficient_quota", "Quota exceeded", "recepcion_simple", 0, False),
+        ("insufficient_quota", "Quota exceeded", "recepcion_simple", RuntimeError("Postgres caído"), False),
+        ("rate_limit_exceeded", "Rate limit reached", "recepcion_simple", None, False),
+        ("insufficient_quota", "Quota exceeded", "especialistas", None, False),
+    ],
+)
+def test_recepcion_deriva_por_falta_de_creditos_solo_si_el_reporte_se_guarda(
+    monkeypatch, codigo, mensaje, modo, guardado, derivado,
+):
+    from src.application.project_context import ambito_proyecto
+    from src.infrastructure.repositories import report_repository
+
+    monkeypatch.setattr(clientes_whatsapp_repo, "consultar_uno", lambda *_: {"modo_atencion": modo})
+    monkeypatch.setattr(unified_agent.settings, "OPENAI_API_KEY", "test")
+    monkeypatch.setattr(unified_agent.SupervisorAgent, "modelo", "gpt-6.1-sol")
+    respuesta = httpx.Response(429, request=httpx.Request("POST", "https://api.openai.com/v1/responses"))
+    llamar = Mock(side_effect=RateLimitError(mensaje, response=respuesta, body={"code": codigo}))
+    monkeypatch.setattr(unified_agent, "client", SimpleNamespace(responses=SimpleNamespace(create=llamar)))
+
+    escritura = Mock(side_effect=guardado) if isinstance(guardado, Exception) else Mock(return_value=guardado)
+    monkeypatch.setattr(report_repository, "ejecutar", escritura)
+    with (
+        ambito_proyecto(2),
+        patch.object(unified_agent.seguimiento_service, "registrar_derivacion") as registrar,
+        patch("src.application.runtime_context.clear_user_runtime_context"),
+    ):
+        resultado = AgentPipeline().run(CANAL, CONTACTO, "hola", "Ana")
+
+    llamar.assert_called_once()
+    if modo == "recepcion_simple":
+        assert resultado.reminder is None
+    if derivado:
+        assert resultado.replies == [unified_agent.QUOTA_HANDOFF_MESSAGE]
+        registrar.assert_called_once_with(CONTACTO, CANAL)
+    elif guardado == 0:
+        assert resultado.replies == []
+    elif modo == "recepcion_simple":
+        assert resultado.replies == [unified_agent.SERVICE_UNAVAILABLE_MESSAGE]
+    else:
+        assert resultado.replies == [unified_agent.SAFE_CLARIFY_MESSAGE]
+
+    if not derivado:
+        registrar.assert_not_called()
+    if guardado is None:
+        escritura.assert_not_called()
+    else:
+        escritura.assert_called_once()
+        sql, params = escritura.call_args.args
+        assert "FROM pausa" in sql
+        assert params[1:6] == (2, f"whatsapp:{CONTACTO}", unified_agent.QUOTA_HANDOFF_REPORT, 288, 2)
+        assert "recargue los créditos" in params[8]
+        assert all("créditos" not in respuesta for respuesta in resultado.replies)
+
+
+def test_recepcion_aclara_sin_ofrecer_servicios_de_otro_proyecto():
+    agente = unified_agent.SupervisorAgent().en_proyecto({}, rag=False, neutro=True, publicidad=False)
+    for data in ({"action": "reply", "messages": []}, {"action": "route", "target": "GENERAL"}):
+        decision = agente._validated_decision(data, "hola")
+        assert decision.action == "reply"
+        assert decision.messages == ["¿En qué te puedo ayudar?"]

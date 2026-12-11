@@ -10,7 +10,7 @@ import json
 import time
 from dataclasses import dataclass, field
 
-from openai import OpenAI
+from openai import OpenAI, RateLimitError
 
 from src.application.agent_tools import TOOL_CONTRACT, decision_tools, tool_decision
 from src.application import seguimiento_service
@@ -76,6 +76,26 @@ SAFE_CLARIFY_MESSAGE = (
     "Con gusto le ayudo. ¿Busca ayuda con su licencia, alquiler de vehículo "
     "para la prueba, clases de manejo o dictamen médico?"
 )
+
+
+SERVICE_UNAVAILABLE_MESSAGE = "En este momento no puedo atender tu consulta. Por favor, vuelve a intentarlo más tarde."
+QUOTA_HANDOFF_SOURCE = "openai_quota_handoff"
+QUOTA_HANDOFF_MESSAGE = "Te voy a poner en contacto con un especialista para que te ayude con tu consulta."
+QUOTA_HANDOFF_REPORT = (
+    "OpenAI rechazó la solicitud porque se agotaron los créditos de la API. "
+    "Por favor, contacta a tu proveedor para que recargue los créditos."
+)
+
+
+def aclaracion_segura(recepcion_simple: bool) -> str:
+    return "¿En qué te puedo ayudar?" if recepcion_simple else SAFE_CLARIFY_MESSAGE
+
+
+def _sin_creditos(error: Exception) -> bool:
+    if not isinstance(error, RateLimitError):
+        return False
+    mensaje = str(error).casefold()
+    return error.code in ("insufficient_quota", "billing_hard_limit_reached") or "no credits remaining" in mensaje
 
 
 FOLLOWUP_RESPONSE_FORMAT = {
@@ -151,14 +171,16 @@ class _DecisionAgent:
     destinos: dict[str, str] | None = None
     conocimiento = True
     perfil_neutro = False
+    recepcion_simple = False
     publicidad = True
     puede_devolver = False
 
-    def en_proyecto(self, destinos, *, rag, neutro, publicidad, devolver=False):
+    def en_proyecto(self, destinos, *, rag, neutro, publicidad, devolver=False, recepcion_simple=None):
         agente = copy(self)
         agente.destinos = destinos
         agente.conocimiento = rag
         agente.perfil_neutro = neutro
+        agente.recepcion_simple = neutro if recepcion_simple is None else recepcion_simple
         agente.publicidad = publicidad
         agente.puede_devolver = devolver
         return agente
@@ -303,8 +325,14 @@ class _DecisionAgent:
             self._log_decision(client_id, canal, input_data, decision, started, "success")
             return decision
         except Exception as exc:
-            decision = self._fallback_decision(text)
-            decision.source = "fallback_after_error"
+            if self.recepcion_simple and _sin_creditos(exc):
+                decision = AgentDecision(
+                    action="handoff", messages=[QUOTA_HANDOFF_MESSAGE],
+                    report=QUOTA_HANDOFF_REPORT, source=QUOTA_HANDOFF_SOURCE,
+                )
+            else:
+                decision = self._fallback_decision(text)
+                decision.source = "fallback_after_error"
             _record_model_trace(
                 client_id=client_id, canal=canal, agent=self.role, model=modelo,
                 request=request or {"turn": turn_data}, usage=usage, status="error", error=exc,
@@ -357,7 +385,7 @@ class _DecisionAgent:
             action = "reply"
             target = ""
             if not messages:
-                messages = [SAFE_CLARIFY_MESSAGE]
+                messages = [aclaracion_segura(self.recepcion_simple)]
         if action == "defer":
             # El defer puede llevar destino sugerido; nunca hacia sí mismo.
             if target not in destinos or target == self.role:
@@ -371,7 +399,7 @@ class _DecisionAgent:
         if action == "defer" and not report:
             report = "El especialista devolvió el turno: fuera de su área."
         if action == "reply" and not messages:
-            messages = [SAFE_CLARIFY_MESSAGE]
+            messages = [aclaracion_segura(self.recepcion_simple)]
             pending = pending or "Qué servicio necesita el cliente"
 
         return AgentDecision(
@@ -387,6 +415,8 @@ class _DecisionAgent:
         )
 
     def _fallback_decision(self, text: str) -> AgentDecision:
+        if self.recepcion_simple:
+            return AgentDecision(action="reply", messages=[SERVICE_UNAVAILABLE_MESSAGE], source="fallback")
         return AgentDecision(
             action="reply",
             messages=[SAFE_CLARIFY_MESSAGE],
