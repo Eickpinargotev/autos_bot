@@ -25,6 +25,7 @@ import time
 from typing import Any
 
 from psycopg2 import Error as PostgresError
+from psycopg2.errors import UndefinedColumn
 
 from src.core.config import settings
 from src.infrastructure.repositories.postgres_conn import consultar, consultar_uno, ejecutar
@@ -70,8 +71,9 @@ def buffer_segundos_del_proyecto() -> int:
                 "SELECT buffer_segundos FROM clientes_whatsapp WHERE id = %s",
                 (proyecto_id,),
             )
-            if fila and fila["buffer_segundos"] is not None:
-                return fila["buffer_segundos"]
+            segundos = (fila or {}).get("buffer_segundos")
+            if segundos is not None:
+                return segundos
         except PostgresError:
             log.warning("No se pudo consultar la espera del proyecto %s", proyecto_id, exc_info=True)
     return settings.MESSAGE_BUFFER_SECONDS
@@ -215,3 +217,34 @@ def registrar_evento(cliente_id: int, evento: str) -> None:
         )
     except Exception as e:
         print(f"Error registrando el evento del webhook: {e}")
+
+
+def es_recepcion_simple() -> bool:
+    proyecto_id = proyecto_actual()
+    if not proyecto_id:
+        return False
+    try:
+        fila = consultar_uno("SELECT modo_atencion FROM clientes_whatsapp WHERE id = %s", (proyecto_id,))
+    except UndefinedColumn:
+        # Durante el despliegue, aún no se puede crear un perfil simple.
+        return False
+    return (fila or {}).get("modo_atencion") == "recepcion_simple"
+
+
+def modo_publicidad(channel: str) -> str:
+    proyecto_id = proyecto_actual()
+    if not proyecto_id or channel != "whatsapp":
+        return "desactivada"
+    try:
+        fila = consultar_uno(
+            "SELECT modo_publicidad FROM clientes_whatsapp WHERE id = %s AND activo",
+            (proyecto_id,),
+        )
+    except UndefinedColumn:
+        # El webhook puede iniciar mientras el dashboard aplica la migración.
+        fila = consultar_uno(
+            "SELECT slug FROM clientes_whatsapp WHERE id = %s AND activo",
+            (proyecto_id,),
+        )
+        return "clasica" if (fila or {}).get("slug") == "escuela-de-manejo" else "desactivada"
+    return (fila or {}).get("modo_publicidad", "desactivada")

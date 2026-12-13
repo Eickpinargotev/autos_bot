@@ -8,11 +8,11 @@
     <div class="valor">{{ resumen.conversaciones or 0 }}</div>
     <div class="nota">{{ resumen.clientes or 0 }} clientes distintos</div>
   </div>
-  <div class="cifra">
+  <a class="cifra cifra-enlace" href="/admin/negocios/{{ negocio.id }}/costos">
     <div class="etiqueta">Costo real interno</div>
     <div class="valor">{{ resumen.real_microusd | usd }}</div>
-    <div class="nota">Acumulado de proveedores</div>
-  </div>
+    <div class="nota"><span>Ver detalle</span> <span aria-hidden="true">→</span></div>
+  </a>
   <div class="cifra">
     <div class="etiqueta">Reportes pendientes</div>
     <div class="valor">{{ resumen.reportes_pendientes or 0 }}</div>

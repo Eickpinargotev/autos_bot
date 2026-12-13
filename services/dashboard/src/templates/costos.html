@@ -1,11 +1,12 @@
 {% extends "base.html" %}
-{% block titulo %}Consumo real{% endblock %}
+{% block titulo %}Consumo real · {{ nombre_proyecto }}{% endblock %}
 
 {% block contenido %}
-<header class="titulo-con-acciones">
-  <h1>Consumo real</h1>
-</header>
-<div data-vivo="uso" data-refrescar="/admin/costos/totales" data-cada="5000">
+<header class="titulo-con-acciones"><h1>Consumo real</h1></header>
+
+{% include "_costos_historico.html" %}
+
+<div data-vivo="uso" data-refrescar="{{ url_costos }}/totales" data-cada="5000">
   {% include "_costos_totales.html" %}
 </div>
 {% endblock %}

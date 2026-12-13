@@ -58,6 +58,7 @@ _MODULOS_CON_POSTGRES = (
 # nombre queda copiado en CADA módulo al importarlo, así que sustituirlo solo en
 # `buffer_service` no sirve: el que ya lo importó sigue con el cliente real.
 _MODULOS_CON_REDIS = (
+    "src.application.anti_bot",
     "src.application.buffer_service",
     "src.application.seguimiento_service",
     "src.application.reminder_service",
@@ -69,6 +70,7 @@ _MODULOS_CON_REDIS = (
     "src.infrastructure.channels.inbound_registry",
     "src.infrastructure.channels.outbound_registry",
     "src.infrastructure.channels.outbound_coordinator",
+    "src.infrastructure.channels.senders",
     "src.application.drenaje_recordatorios",
 )
 
@@ -155,6 +157,18 @@ def _aisla_servicios(monkeypatch):
             if hasattr(modulo, funcion):
                 monkeypatch.setattr(modulo, funcion, MagicMock(return_value=retorno))
 
+    # El perfil inicial conserva publicidad clásica hasta activar la modalidad nueva.
+    from src.infrastructure.repositories import clientes_whatsapp_repo
+
+    monkeypatch.setattr(
+        clientes_whatsapp_repo, "consultar_uno", MagicMock(
+            side_effect=lambda sql, params=None: (
+                {"modo_publicidad": "clasica"}
+                if "SELECT modo_publicidad" in sql and params == (1,) else None
+            ),
+        ),
+    )
+
     # Sin una base simulada completa, el catálogo debe ejercer el respaldo
     # histórico de mensajes.json. Los casos específicos de Postgres repatchan
     # estas tres fronteras con filas concretas.
@@ -164,6 +178,12 @@ def _aisla_servicios(monkeypatch):
     monkeypatch.setattr(fragmentos_repo, "disponibles", MagicMock(return_value=None))
     monkeypatch.setattr(fragmentos_repo, "obtener", MagicMock(return_value=False))
     monkeypatch.setattr(fragmentos_repo, "variante_de", MagicMock(return_value=None))
+
+    from src.infrastructure.repositories import instrucciones_repository
+
+    # Los tests clásicos ejercen el catálogo de compatibilidad. Las pruebas del
+    # registro por proyecto suministran expresamente las filas que necesitan.
+    monkeypatch.setattr(instrucciones_repository, "subagentes_activos", lambda: None)
 
     with ambito_proyecto(1):
         yield

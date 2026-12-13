@@ -6,9 +6,9 @@
     <div class="nota">{{ totales.tokens_entrada }} tokens entrada · {{ totales.tokens_salida }} salida</div>
   </div>
   <div class="cifra">
-    <div class="etiqueta">Mensajes</div>
-    <div class="valor">{{ totales.mensajes }}</div>
-    <div class="nota">{{ totales.eventos }} eventos</div>
+    <div class="etiqueta">Eventos de consumo</div>
+    <div class="valor">{{ totales.eventos }}</div>
+    <div class="nota">Registro acumulado de uso</div>
   </div>
   {# El prompt del sistema (>2900 tokens) se repite en cada turno y el proveedor
      cobra al 10% lo ya visto. Si este número se desploma, el prefijo dejó de
@@ -24,23 +24,23 @@
 </div>
 
 <h2>Por categoría</h2>
-<div class="panel tabla-scroll">
-  <table>
-    <thead>
-      <tr>
-        <th>Categoría</th><th class="num">Eventos</th><th>Medida</th>
-        <th class="num">Costo real</th>
+<div class="panel tabla-scroll tabla-adaptable">
+  <table role="table">
+    <thead role="rowgroup">
+      <tr role="row">
+        <th scope="col" role="columnheader">Categoría</th><th scope="col" role="columnheader" class="num">Eventos</th><th scope="col" role="columnheader">Medida</th>
+        <th scope="col" role="columnheader" class="num">Costo real</th>
       </tr>
     </thead>
-    <tbody>
+    <tbody role="rowgroup">
       {# Cada categoría se mide en una unidad distinta —tokens, segundos de
          audio, mensajes entregados—, así que la columna se adapta en vez de
          forzar todo a "mensajes". #}
       {% for c in categorias %}
-      <tr>
-        <td>{{ c.etiqueta }}</td>
-        <td class="num">{{ c.eventos }}</td>
-        <td>
+      <tr role="row">
+        <td role="cell" data-etiqueta="Categoría">{{ ('Llamadas a modelos de texto' if c.categoria == 'llm' else c.etiqueta) }}</td>
+        <td role="cell" data-etiqueta="Eventos" class="num">{{ c.eventos }}</td>
+        <td role="cell" data-etiqueta="Medida">
           {%- if c.categoria == 'audio' -%}
             {{ c.segundos_audio }} s ({{ c.minutos_audio }} min)
           {%- elif c.categoria == 'llm' -%}
@@ -49,31 +49,31 @@
             {{ c.mensajes }} mensajes
           {%- endif -%}
         </td>
-        <td class="num">{{ c.real_microusd | usd }}</td>
+        <td role="cell" data-etiqueta="Costo real" class="num">{{ c.real_microusd | usd }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="4" class="vacio">Todavía no hay consumo registrado.</td></tr>
+      <tr role="row"><td colspan="4" class="vacio">Todavía no hay consumo registrado.</td></tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
 
 <h2>Por origen</h2>
-<div class="panel tabla-scroll">
-  <table>
-    <thead>
-      <tr><th>Origen</th><th>Categoría</th><th class="num">Eventos</th><th class="num">Costo real</th></tr>
+<div class="panel tabla-scroll tabla-adaptable">
+  <table role="table">
+    <thead role="rowgroup">
+      <tr role="row"><th scope="col" role="columnheader">Origen</th><th scope="col" role="columnheader">Categoría</th><th scope="col" role="columnheader" class="num">Eventos</th><th scope="col" role="columnheader" class="num">Costo real</th></tr>
     </thead>
-    <tbody>
+    <tbody role="rowgroup">
       {% for o in origenes %}
-      <tr>
-        <td>{{ o.origen or '—' }}</td>
-        <td><span class="pastilla">{{ o.categoria }}</span></td>
-        <td class="num">{{ o.eventos }}</td>
-        <td class="num">{{ o.real_microusd | usd }}</td>
+      <tr role="row">
+        <td role="cell" data-etiqueta="Origen">{{ o.origen or '—' }}</td>
+        <td role="cell" data-etiqueta="Categoría"><span class="pastilla">{{ o.categoria }}</span></td>
+        <td role="cell" data-etiqueta="Eventos" class="num">{{ o.eventos }}</td>
+        <td role="cell" data-etiqueta="Costo real" class="num">{{ o.real_microusd | usd }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="4" class="vacio">Sin datos.</td></tr>
+      <tr role="row"><td colspan="4" class="vacio">Sin datos.</td></tr>
       {% endfor %}
     </tbody>
   </table>

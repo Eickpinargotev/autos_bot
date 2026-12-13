@@ -1,6 +1,8 @@
 openai
 langgraph
-fastapi
+fastapi==0.165.1
+# OpenTelemetry 1.46.0 hace fallar get_logger() antes de que FastAPI ejecute la ruta.
+opentelemetry-api==1.46.1
 httpx
 psycopg2-binary
 uvicorn

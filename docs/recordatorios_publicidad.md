@@ -37,3 +37,52 @@ dependencias ni cambios en Docker Compose.
 Si el bot se inicia antes de la migración, utiliza los textos originales como
 respaldo y registra el error de lectura. Para revertir el código se pueden dejar
 las columnas nuevas en la base: la versión anterior no las utiliza.
+
+## Activación de la atención conversacional
+
+La migración `042_modo_publicidad.sql` deja `escuela-de-manejo` en modo
+`clasica`. El valor por defecto de los demás perfiles y de los perfiles nuevos
+es `desactivada`. Después de aplicar la migración, actualizar el webhook y
+Celery con la misma versión antes de cambiar el modo. Con un contacto de prueba,
+verificar la secuencia, una consulta, el aplazamiento de un recordatorio, la
+bienvenida y la derivación.
+
+En el modo conversacional, responder a un recordatorio abre el turno del agente.
+La respuesta por sí sola no crea un reporte. Los recordatorios se aplazan cuando
+hay una respuesta pendiente o cuando han pasado menos de 30 minutos desde el
+último envío del negocio. El ingreso al grupo cancela los recordatorios de la
+campaña y conserva la bienvenida y la atención de consultas.
+
+Para activar solo la escuela y liberar sus pausas automáticas anteriores,
+ejecutar la siguiente transacción en la base de datos del despliegue.
+
+```sql
+BEGIN;
+
+WITH proyecto_activado AS (
+    UPDATE clientes_whatsapp
+    SET modo_publicidad = 'conversacional'
+    WHERE slug = 'escuela-de-manejo' AND activo AND modo_publicidad <> 'conversacional'
+    RETURNING id
+)
+DELETE FROM users_blocked AS bloqueo
+USING proyecto_activado AS proyecto
+WHERE bloqueo.proyecto_id = proyecto.id
+  AND bloqueo.user_id LIKE 'whatsapp:%'
+  AND (
+      bloqueo.reason IN ('Flujo de publicidad', 'Ingreso a grupo')
+      OR bloqueo.reason LIKE 'Falta el enlace del grupo en el mensaje %'
+      OR bloqueo.reason LIKE 'Falta informacion para programar publicidad. Datos extraidos:%'
+  );
+
+SELECT slug, modo_publicidad
+FROM clientes_whatsapp
+WHERE slug = 'escuela-de-manejo';
+
+COMMIT;
+```
+
+Para revertir, cambiar el modo del mismo perfil a `clasica` para las campañas
+que se inicien a continuación, o a `desactivada` para suspender la publicidad.
+Las conversaciones que estaban activas conservan su historial. La detección
+de ingreso usa los mismos eventos de WhatsApp y el contexto previo de campaña.

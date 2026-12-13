@@ -1,7 +1,7 @@
 """Efectos únicos de una intervención del dueño, venga del teléfono o del panel."""
 
 from src.infrastructure.repositories import conversation_audit_repository as audit
-from src.application import seguimiento_service
+from src.application import anti_bot, seguimiento_service
 from src.application.buffer_service import BufferService
 from src.application.runtime_context import clear_user_runtime_context
 from src.domain.entities import Channel, MessageType
@@ -32,6 +32,7 @@ def registrar(
         audit.record(user_id, canal, "human_intervention")
 
     efectos = (
+        lambda: anti_bot.interrumpir_racha(canal, user_id),
         lambda: clear_user_runtime_context(
             canal, user_id, cancel_scheduled=True, clear_reports=False
         ),

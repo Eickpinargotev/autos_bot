@@ -142,10 +142,17 @@ def test_la_pagina_muestra_el_listado_y_editores_por_agente(sesion_cliente):
     instrucciones.guardar(1, "Otra versión del supervisor.", "dueño", "supervisor")
     html = sesion_cliente.get("/agente/instrucciones").text
 
-    for meta in instrucciones.METADATOS.values():
+    for meta in instrucciones.metadatos_del_proyecto(1).values():
         assert meta["nombre"] in html
-        assert meta["codigo"] in html
-    assert "Editar agente: Alquiler" in html
+        assert meta.get("destino", meta["codigo"]) in html
+    assert html.index('aria-label="Archivos de prompts"') < html.index('class="capacidades-agentes"')
+    assert html.index('class="capacidades-agentes"') < html.index('class="mapa-agentes-arbol')
+    assert html.index('data-abre="editar-supervisor"') < html.index('class="ramas-agentes"')
+    assert 'aria-label="Editar Alquiler"' in html
+    assert 'action="/agente/subagentes/alquiler" class="estado-subagente"' in html
+    assert 'data-abre="datos-alquiler"' in html
+    assert 'data-abre="datos-supervisor"' not in html
+    assert "Edita el playbook completo" not in html
     assert 'data-carga="/agente/prompts/supervisor/historial"' in html
     assert "Configurar seguimiento" in html
     assert 'name="maximo_recordatorios"' not in html
@@ -153,8 +160,26 @@ def test_la_pagina_muestra_el_listado_y_editores_por_agente(sesion_cliente):
     assert "CUÁNDO NO ENVIAR" in html
 
     historial = sesion_cliente.get("/agente/prompts/supervisor/historial").text
-    assert "Historial: Supervisor" in historial
+    assert "Historial: Orquestador" in historial
     assert "Restaurar versión" in historial
+
+
+def test_el_estado_del_subagente_se_refleja_en_el_editor(sesion_cliente):
+    csrf = token_csrf(sesion_cliente)
+    for accion, activo, etiqueta in (
+        ("desactivar", "false", "Desactivado"),
+        ("activar", "true", "Publicado"),
+    ):
+        respuesta = sesion_cliente.post(
+            "/agente/subagentes/alquiler",
+            data={"csrf": csrf, "accion": accion},
+        )
+        assert respuesta.status_code == 200
+        assert respuesta.url.params["abierto"] == "alquiler"
+        editor = respuesta.text.split('id="editar-alquiler"', 1)[1].split("</dialog>", 1)[0]
+        assert "data-abrir-al-cargar" in editor
+        assert f'data-activo="{activo}"' in editor
+        assert etiqueta in editor
 
 
 def test_las_rutas_guardan_prompt_y_configuracion(sesion_cliente):
@@ -223,7 +248,10 @@ def test_prompt_rag_se_crea_en_proyectos_nuevos_y_la_migracion_no_pisa_ediciones
     original = instrucciones.activa(proyecto["id"], "rag")
     assert original["version"] == 1 and "Responde SOLO" in original["contenido"]
     instrucciones.guardar(1, "Instrucciones propias de mi RAG.", "dueño", "rag")
-    pool.ejecutar(Path("src/db/migrations/041_editor_prompt_rag.sql").read_text())
+    migracion = Path("src/db/migrations/041_editor_prompt_rag.sql").read_text()
+    inicio = migracion.index("INSERT INTO proyecto_instrucciones")
+    fin = migracion.index("CREATE OR REPLACE FUNCTION inicializar_prompts_del_proyecto")
+    pool.ejecutar(migracion[inicio:fin])
     assert instrucciones.activa(1, "rag")["contenido"] == "Instrucciones propias de mi RAG."
     assert instrucciones.activa(1, "rag")["version"] == 2
     assert instrucciones.activa(proyecto["id"], "rag")["contenido"] == original["contenido"]

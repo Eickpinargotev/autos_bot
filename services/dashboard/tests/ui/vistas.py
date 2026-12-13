@@ -1,6 +1,7 @@
 """Genera las pantallas de prueba en memoria sin acceder a PostgreSQL."""
 
 import json
+from datetime import datetime
 import jinja2
 from src.core import navegacion as nav
 
@@ -33,7 +34,7 @@ rutas = dict(
     negocios="/admin/negocios",
     negocio="/admin/negocios/1",
     incidencias="/admin/incidencias",
-    costos="/admin/costos",
+    costos="/admin/negocios/1/costos",
     usuarios="/admin/usuarios",
     configuracion="/admin/configuracion",
     login="/login",
@@ -58,6 +59,7 @@ n = dict(
     zona_horaria="America/Guayaquil",
     ultimo_evento_en=1,
     eventos_recibidos=95,
+    cuentas=2,
 )
 data = {}
 for nombre, ruta in rutas.items():
@@ -104,6 +106,21 @@ for nombre, ruta in rutas.items():
             habilitado=True, cantidad=2, unidad="horas", maximo_recordatorios=2
         ),
     )
+    if nombre == "negocio":
+        ctx["cuentas"].append(dict(id=2, usuario="Recepción", activo=True))
+    if nombre == "costos":
+        ctx.update(
+            nombre_proyecto=n["nombre"],
+            miga_final="Consumo real",
+            migas=[*ctx["migas"], dict(etiqueta=n["nombre"], url="/admin/negocios/1")],
+            categorias=[dict(categoria="llm", eventos=8, real_microusd=1000)],
+            origenes=[dict(origen="Recepción", categoria="llm", eventos=8, real_microusd=1000)],
+            url_costos=ruta,
+            historico=[
+                dict(fecha=f"2026-12-{i:02d}", costo=i/10, mensajes=i, modelos=[])
+                for i in range(1, 13)
+            ],
+        )
     if nombre == "plantillas":
         ctx.update(
             plantillas=[
@@ -185,21 +202,34 @@ for nombre, ruta in rutas.items():
         )
     if nombre == "instrucciones":
         types = {
-            "supervisor": "Supervisor",
+            "supervisor": "Orquestador",
             "recordatorio": "Seguimiento inteligente",
             "rag": "Conocimiento",
             "asesor": "Asesor",
+            "alquiler": "Alquiler",
+            "consultas": "Consultas generales",
         }
         ctx.update(
             tipos=list(types),
+            agentes=[dict(tipo=t) for t in ("asesor", "alquiler", "consultas")],
+            modelos={
+                t: dict(
+                    recomendado=("modelo-a", "low"),
+                    opciones=[
+                        dict(modelo="modelo-a", esfuerzos=["low", "high"]),
+                        dict(modelo="modelo-b", esfuerzos=["none"]),
+                    ],
+                ) for t in types
+            },
             prompts={
                 t: dict(
                     meta=dict(
                         nombre=nm,
+                        activo=True if t in ("asesor", "alquiler", "consultas") else None,
                         codigo=t,
                         descripcion="Gestiona las respuestas a las consultas recibidas de los clientes del proyecto.",
                     ),
-                    activa=dict(version=4, creado_en=1, contenido="Texto de ejemplo."),
+                    activa=dict(version=4, creado_en=datetime(2026, 12, 12), contenido="Texto de ejemplo."),
                 )
                 for t, nm in types.items()
             },
@@ -230,6 +260,7 @@ for nombre, ruta in rutas.items():
                 dict(
                     id=1,
                     palabra="transporte",
+                    pausa_horas=48,
                     activa=True,
                     mensajes=[
                         dict(
@@ -331,6 +362,21 @@ for nombre, ruta in rutas.items():
     if nombre == "rag":
         data["/conocimiento/1/detalle"] = render(
             "_chunk_detalle", chunk=ctx["chunks"][0], **ctx
+        )
+    if nombre == "negocio":
+        ctx["cuentas"].append(dict(id=2, usuario="Recepción", activo=True))
+    if nombre == "costos":
+        ctx.update(
+            nombre_proyecto=n["nombre"],
+            miga_final="Consumo real",
+            migas=[*ctx["migas"], dict(etiqueta=n["nombre"], url="/admin/negocios/1")],
+            categorias=[dict(categoria="llm", eventos=8, real_microusd=1000)],
+            origenes=[dict(origen="Recepción", categoria="llm", eventos=8, real_microusd=1000)],
+            url_costos=ruta,
+            historico=[
+                dict(fecha=f"2026-12-{i:02d}", costo=i/10, mensajes=i, modelos=[])
+                for i in range(1, 13)
+            ],
         )
     if nombre == "plantillas":
         data["/mensajes/1/detalle"] = render(

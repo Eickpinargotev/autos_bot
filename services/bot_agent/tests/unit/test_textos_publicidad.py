@@ -3,6 +3,7 @@
 from unittest.mock import MagicMock
 
 from src.application.project_context import ambito_proyecto
+from src.infrastructure.repositories import clientes_whatsapp_repo
 from src.infrastructure.repositories import instrucciones_repository as repo
 from src.infrastructure.tasks import celery_app as tasks
 
@@ -33,6 +34,7 @@ def test_textos_nuevos_solo_afectan_la_siguiente_programacion(monkeypatch):
             "publicidad_recordatorio_2_texto": "Texto libre 👋",
             "publicidad_recordatorio_3_texto": "{valor}\n{enlace}"}
     monkeypatch.setattr(repo, "consultar_uno", lambda *args: dict(fila))
+    monkeypatch.setattr(clientes_whatsapp_repo, "modo_publicidad", lambda _: "clasica")
     with ambito_proyecto(7):
         antiguas = programar(monkeypatch)
         fila["publicidad_recordatorio_1_texto"] = "Después {dia}"

@@ -24,7 +24,10 @@ from src.services import (
     clientes_whatsapp,
     diagnostico_conversacion,
     fragmentos,
+    fragmentos_json,
     instrucciones,
+    modelos_agente,
+    subagentes,
     trazabilidad,
 )
 
@@ -54,6 +57,39 @@ def fragmentos_del_agente(request: Request, usuario=Depends(security.requiere_ne
         nombres_agentes=fragmentos.NOMBRES_AGENTES,
         abierto=int(abierto) if abierto.isdigit() else None,
     )
+
+
+@router.get("/agente/fragmentos.json")
+def descargar_fragmentos(usuario=Depends(security.requiere_negocio)):
+    proyecto_id = _proyecto_del_usuario(usuario)["id"]
+    return Response(
+        fragmentos_json.exportar(proyecto_id),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="proyecto-{proyecto_id}-fragmentos.json"',
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+@router.post("/agente/fragmentos/importar")
+def importar_fragmentos(
+    request: Request, archivo: UploadFile = File(...), csrf: str = Form(""),
+    usuario=Depends(security.requiere_negocio),
+):
+    security.verificar_csrf(request, csrf)
+    proyecto_id = _proyecto_del_usuario(usuario)["id"]
+    try:
+        cuenta = fragmentos_json.importar(
+            proyecto_id, archivo.file.read(fragmentos_json.LIMITE_ARCHIVO + 1), usuario["usuario"],
+        )
+    except ValueError as exc:
+        return RedirectResponse(f"/agente/fragmentos?error={quote(str(exc))}", status_code=303)
+    aviso = (
+        f"Catálogo importado. Creados: {cuenta['creados']}. Actualizados: {cuenta['actualizados']}. "
+        f"Sin cambios: {cuenta['sin_cambios']}."
+    )
+    return RedirectResponse(f"/agente/fragmentos?aviso={quote(aviso)}", status_code=303)
 
 
 @router.get("/agente/fragmentos/{fragmento_id}/detalle")
@@ -192,30 +228,81 @@ def archivar_categoria_fragmento(request: Request, categoria_id: int, csrf: str 
         return RedirectResponse(f"/agente/fragmentos?error={quote(str(exc))}", status_code=303)
     return RedirectResponse(f"/agente/fragmentos?aviso={quote(aviso)}", status_code=303)
 
+def _validar_prompt_del_perfil(proyecto: dict, tipo: str):
+    meta = instrucciones.metadatos_del_proyecto(proyecto["id"]).get(tipo)
+    if meta is None:
+        raise HTTPException(status_code=404, detail="Opción no disponible para este proyecto")
+    return meta
+
+
 @router.get("/agente/instrucciones")
 def instrucciones_del_agente(request: Request, usuario=Depends(security.requiere_negocio)):
     proyecto = _proyecto_del_usuario(usuario)
-    prompts = instrucciones.activas_para_panel(proyecto["id"])
+    agentes = subagentes.listar(proyecto["id"])
+    metadatos = instrucciones.metadatos_del_proyecto(proyecto["id"], catalogo=agentes)
+    prompts = instrucciones.activas_para_panel(proyecto["id"], metadatos)
     config_recordatorios = instrucciones.configuracion_recordatorios(proyecto["id"])
     minutos = int(config_recordatorios.get("intervalo_minutos") or 60)
-    if minutos % 60 == 0:
-        config_recordatorios["cantidad"] = minutos // 60
-        config_recordatorios["unidad"] = "horas"
-    else:
-        config_recordatorios["cantidad"] = minutos
-        config_recordatorios["unidad"] = "minutos"
+    config_recordatorios["cantidad"] = minutos // 60 if minutos % 60 == 0 else minutos
+    config_recordatorios["unidad"] = "horas" if minutos % 60 == 0 else "minutos"
     return render(
-        request,
-        "instrucciones.html",
-        usuario,
-        prompts={
-            tipo: {"activa": prompts[tipo], "meta": instrucciones.METADATOS[tipo]}
-            for tipo in instrucciones.TIPOS_EDITABLES
-        },
-        tipos=instrucciones.TIPOS_EDITABLES,
-        config_recordatorios=config_recordatorios,
-        limite=instrucciones.LIMITE,
+        request, "instrucciones.html", usuario,
+        prompts={tipo: {"activa": prompts[tipo], "meta": meta} for tipo, meta in metadatos.items()},
+        modelos=modelos_agente.para_panel(proyecto["id"], metadatos),
+        tipos=metadatos, agentes=agentes, rag_habilitado=proyecto.get("rag_habilitado", False),
+        config_recordatorios=config_recordatorios, limite=instrucciones.LIMITE,
+        abierto=request.query_params.get("abierto"),
     )
+
+
+@router.post("/agente/subagentes")
+def crear_subagente(
+    request: Request, nombre: str = Form(...), descripcion: str = Form(""),
+    csrf: str = Form(""), usuario=Depends(security.requiere_negocio),
+):
+    security.verificar_csrf(request, csrf)
+    proyecto = _proyecto_del_usuario(usuario)
+    try:
+        subagentes.crear(proyecto["id"], nombre, descripcion)
+    except ValueError as exc:
+        return RedirectResponse(f"/agente/instrucciones?error={quote(str(exc))}", status_code=303)
+    return RedirectResponse("/agente/instrucciones?aviso=Subagente+creado", status_code=303)
+
+
+@router.post("/agente/subagentes/{tipo}")
+def configurar_subagente(
+    request: Request, tipo: str, nombre: str = Form(""), accion: str = Form(...),
+    descripcion: str | None = Form(None),
+    csrf: str = Form(""), usuario=Depends(security.requiere_negocio),
+):
+    security.verificar_csrf(request, csrf)
+    proyecto = _proyecto_del_usuario(usuario)
+    if tipo not in {a["tipo"] for a in subagentes.listar(proyecto["id"])}:
+        raise HTTPException(status_code=404, detail="Subagente inexistente")
+    try:
+        if accion == "renombrar":
+            subagentes.actualizar_datos(proyecto["id"], tipo, nombre, descripcion)
+        elif accion in {"activar", "desactivar"}:
+            activo = accion == "activar"
+            if activo and tipo.startswith("sub_") and not instrucciones.activa(proyecto["id"], tipo)["contenido"]:
+                raise ValueError("Guarda las instrucciones del subagente antes de activarlo.")
+            subagentes.cambiar_estado(proyecto["id"], tipo, activo)
+        else:
+            raise ValueError("Acción no válida.")
+    except ValueError as exc:
+        return RedirectResponse(f"/agente/instrucciones?error={quote(str(exc))}", status_code=303)
+    return RedirectResponse(
+        f"/agente/instrucciones?abierto={quote(tipo)}&aviso=Subagente+actualizado", status_code=303
+    )
+
+
+@router.post("/agente/rag/configuracion")
+def configurar_rag(request: Request, habilitado: str = Form(""), csrf: str = Form(""),
+                   usuario=Depends(security.requiere_negocio)):
+    security.verificar_csrf(request, csrf)
+    proyecto = _proyecto_del_usuario(usuario)
+    clientes_whatsapp.configurar_rag(proyecto["id"], habilitado == "1")
+    return RedirectResponse("/agente/instrucciones?aviso=Configuración+de+RAG+guardada", status_code=303)
 
 
 @router.get("/agente/prompts.json")
@@ -260,9 +347,9 @@ def historial_del_agente(
     request: Request, tipo: str, usuario=Depends(security.requiere_negocio)
 ):
     proyecto = _proyecto_del_usuario(usuario)
+    meta = _validar_prompt_del_perfil(proyecto, tipo)
     try:
         historial = instrucciones.historial(proyecto["id"], tipo)
-        meta = instrucciones.METADATOS[tipo]
     except (ValueError, KeyError) as exc:
         raise HTTPException(status_code=404, detail="Tipo de agente desconocido") from exc
     return render_fragmento(
@@ -276,16 +363,22 @@ def guardar_instrucciones(
     request: Request,
     tipo: str,
     contenido: str = Form(""),
+    modelo: str | None = Form(None),
+    esfuerzo: str | None = Form(None),
     csrf: str = Form(""),
     usuario=Depends(security.requiere_negocio),
 ):
     security.verificar_csrf(request, csrf)
     proyecto = _proyecto_del_usuario(usuario)
+    _validar_prompt_del_perfil(proyecto, tipo)
     try:
-        resultado = instrucciones.guardar(proyecto["id"], contenido, usuario["usuario"], tipo)
+        resultado = instrucciones.guardar(
+            proyecto["id"], contenido, usuario["usuario"], tipo,
+            seleccion=(modelo, esfuerzo) if modelo is not None else None,
+        )
     except ValueError as exc:
         return RedirectResponse(f"/agente/instrucciones?error={quote(str(exc))}", status_code=303)
-    aviso = "Sin+cambios" if resultado.get("sin_cambios") else "Prompt+guardado"
+    aviso = "Sin+cambios" if resultado.get("sin_cambios") else "Configuración+guardada"
     return RedirectResponse(f"/agente/instrucciones?aviso={aviso}", status_code=303)
 
 
@@ -299,6 +392,7 @@ def restaurar_instrucciones(
 ):
     security.verificar_csrf(request, csrf)
     proyecto = _proyecto_del_usuario(usuario)
+    _validar_prompt_del_perfil(proyecto, tipo)
     try:
         restaurada = instrucciones.activar(proyecto["id"], version, usuario["usuario"], tipo)
     except ValueError:
@@ -320,6 +414,7 @@ def guardar_configuracion_recordatorios(
 ):
     security.verificar_csrf(request, csrf)
     proyecto = _proyecto_del_usuario(usuario)
+    _validar_prompt_del_perfil(proyecto, "recordatorio")
     try:
         instrucciones.guardar_configuracion_recordatorios(
             proyecto["id"], bool(habilitado), cantidad, unidad, usuario["usuario"],
@@ -413,6 +508,7 @@ def conversacion(
         canal=canal,
         bloqueo_permanente=bloqueos_permanentes.estado_de(proyecto["id"], canal, client_id),
         bloqueo_temporal=bloqueos_temporales.estado_de(proyecto["id"], canal, client_id),
+        motivo_anti_bot=bloqueos_temporales.MOTIVO_ANTI_BOT,
         mensajes=pagina["mensajes"],
         hay_mas=pagina["hay_mas"],
         cursor=pagina["cursor"],
@@ -521,6 +617,24 @@ def desbloquear_desde_conversacion(
     if request.headers.get("X-Fragmento") == "1":
         return JSONResponse({"ok": True})
     return RedirectResponse("/conversaciones?aviso=Número+habilitado", status_code=303)
+
+
+@router.post("/conversaciones/{canal}/{client_id}/reanudar-ia")
+@conversation_audit.actor_from_request
+def reanudar_ia(
+    request: Request,
+    canal: str,
+    client_id: str,
+    csrf: str = Form(""),
+    usuario=Depends(security.requiere_negocio),
+):
+    security.verificar_csrf(request, csrf)
+    proyecto = _proyecto_del_usuario(usuario)
+    if not bloqueos_temporales.reanudar_tras_proteccion(proyecto["id"], canal, client_id):
+        raise HTTPException(status_code=404, detail="No hay una pausa por protección automática en este chat")
+    if request.headers.get("X-Fragmento") == "1":
+        return JSONResponse({"ok": True})
+    return RedirectResponse("/conversaciones?aviso=Pausa+de+IA+levantada", status_code=303)
 
 
 @router.post("/conversaciones/{canal}/{client_id}/eliminar")

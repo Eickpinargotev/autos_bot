@@ -32,6 +32,7 @@ async def arranque(app: FastAPI):
         )
 
     aplicar_migraciones()
+    fragmentos.recuperar_catalogo_dental()
     fragmentos.sembrar_catalogos_faltantes()
 
     novedad = usuarios.sincronizar_admin()

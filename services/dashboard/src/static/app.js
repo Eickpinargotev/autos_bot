@@ -1,4 +1,4 @@
-/* Diez comportamientos, nada más: refresco de fragmentos, edición en línea,
+/* Comportamientos del panel: refresco de fragmentos, edición en línea,
    dos de navegación (menú lateral y menú de cuenta), copiar al portapapeles,
    avisos flotantes, ventanas <dialog>, sus categorías y el visor de
    conversaciones y carga incremental de registros. Todo lo demás son
@@ -479,7 +479,7 @@
             renumerarMensajes(form);
           }
           form.reset();
-          form.querySelectorAll("[data-revela]").forEach(function (campo) {
+          form.querySelectorAll("[data-revela], [data-pausa-indefinida]").forEach(function (campo) {
             campo.dispatchEvent(new Event("change", { bubbles: true }));
           });
           form.querySelectorAll("textarea").forEach(function (campo) {
@@ -536,7 +536,7 @@
 
   function marcarCambio(e) {
     var form = e.target.closest(".editor-panel form");
-    if (form) formulariosModificados.add(form);
+    if (form && !e.target.matches("[data-buscar-modelo]")) formulariosModificados.add(form);
   }
   document.addEventListener("input", marcarCambio);
   document.addEventListener("change", marcarCambio);
@@ -1740,4 +1740,122 @@
     filtrar();
   });
 
+
+  document.querySelectorAll("[data-mapa-agentes]").forEach(function (mapa) {
+    var ventana = mapa.querySelector(".mapa-agentes-desplazamiento");
+    var arbol = mapa.querySelector(".mapa-agentes-arbol");
+    var controles = mapa.querySelector("[data-mapa-controles]");
+    var izquierda = controles.querySelector('[data-mapa-avance="-1"]');
+    var derecha = controles.querySelector('[data-mapa-avance="1"]');
+    var teniaDesborde = false;
+
+    function actualizarControles() {
+      var limite = Math.max(0, ventana.scrollWidth - ventana.clientWidth);
+      var desborda = limite > 1;
+      if (desborda && !teniaDesborde) ventana.scrollLeft = limite / 2;
+      teniaDesborde = desborda;
+      controles.hidden = !desborda;
+      izquierda.disabled = ventana.scrollLeft <= 1;
+      derecha.disabled = ventana.scrollLeft >= limite - 1;
+    }
+
+    controles.addEventListener("click", function (e) {
+      var boton = e.target.closest("[data-mapa-avance]");
+      if (!boton) return;
+      ventana.scrollBy({
+        left: Number(boton.dataset.mapaAvance) * ventana.clientWidth * 0.8,
+        behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      });
+    });
+    ventana.addEventListener("scroll", actualizarControles, { passive: true });
+    if (window.ResizeObserver) {
+      var observador = new ResizeObserver(actualizarControles);
+      observador.observe(ventana);
+      observador.observe(arbol);
+    }
+    actualizarControles();
+  });
 })();
+
+document.querySelectorAll("[data-configuracion-modelo]").forEach((panel) => {
+  const selector = panel.querySelector("[data-selector-modelo]");
+  const resumen = selector.querySelector("summary");
+  const busqueda = panel.querySelector("[data-buscar-modelo]");
+  const actual = panel.querySelector("[data-modelo-actual]");
+  const valor = panel.querySelector("[data-modelo-valor]");
+  const esfuerzo = panel.querySelector("[data-esfuerzo-agente]");
+  const opciones = Array.from(panel.querySelectorAll("[data-modelo]"));
+  const vacio = panel.querySelector("[data-modelos-vacio]");
+  const inicial = valor.value;
+  const nombreInicial = actual.textContent;
+  const nivelesIniciales = Array.from(esfuerzo.options, opcion => opcion.cloneNode(true));
+  const deshabilitado = esfuerzo.disabled;
+  valor.form.addEventListener("reset", () => {
+    valor.value = inicial;
+    actual.textContent = nombreInicial;
+    opciones.forEach(item => item.setAttribute("aria-pressed", String(item.dataset.modelo === inicial)));
+    esfuerzo.replaceChildren(...nivelesIniciales.map(opcion => opcion.cloneNode(true)));
+    esfuerzo.disabled = deshabilitado;
+  });
+
+  function filtrar() {
+    const consulta = busqueda.value.trim().toLowerCase();
+    opciones.forEach((opcion) => {
+      opcion.hidden = !opcion.textContent.toLowerCase().includes(consulta);
+    });
+    vacio.hidden = opciones.some((opcion) => !opcion.hidden);
+  }
+
+  busqueda.addEventListener("input", filtrar);
+  const modal = selector.closest("dialog");
+  modal?.addEventListener("pointerdown", (evento) => {
+    if (selector.open && !selector.contains(evento.target)) selector.open = false;
+  });
+  modal?.addEventListener("close", () => { selector.open = false; });
+  selector.addEventListener("toggle", () => {
+    if (selector.open) {
+      busqueda.value = "";
+      filtrar();
+      selector.querySelector(".selector-modelo-lista").scrollTop = 0;
+      busqueda.focus({ preventScroll: true });
+    }
+  });
+  selector.addEventListener("keydown", (evento) => {
+    if (evento.key === "Escape" && selector.open) {
+      evento.preventDefault();
+      evento.stopPropagation();
+      selector.open = false;
+      resumen.focus();
+    }
+  });
+
+  opciones.forEach((opcion) => opcion.addEventListener("click", () => {
+    const modelo = opcion.dataset.modelo;
+    const anterior = esfuerzo.value;
+    const niveles = opcion.dataset.esfuerzos.split(",").filter(Boolean);
+    valor.value = modelo;
+    valor.dispatchEvent(new Event("change", { bubbles: true }));
+    actual.textContent = opcion.firstChild.textContent.trim();
+    opciones.forEach((item) => item.setAttribute("aria-pressed", String(item === opcion)));
+
+    const nivelesUI = niveles.map((nivel) => new Option(nivel === "none" ? "Sin razonamiento" : nivel, nivel));
+    if (modelo === "recomendado") {
+      const etiqueta = niveles.length && esfuerzo.dataset.recomendado
+        ? "Heredado · " + esfuerzo.dataset.recomendado : "Heredado";
+      nivelesUI.unshift(new Option(etiqueta, "heredado"));
+    }
+    esfuerzo.replaceChildren(...nivelesUI);
+    esfuerzo.disabled = niveles.length === 0 || (niveles.length === 1 && niveles[0] === "none");
+    if (!esfuerzo.disabled && nivelesUI.some((nivel) => nivel.value === anterior)) esfuerzo.value = anterior;
+    selector.open = false;
+    resumen.focus();
+  }));
+});
+
+// El campo de horas solo se envía cuando la pausa tiene vencimiento.
+document.querySelectorAll("[data-pausa-indefinida]").forEach((indefinida) => {
+  const horas = document.getElementById(indefinida.dataset.pausaIndefinida);
+  const sincronizar = () => { horas.disabled = indefinida.checked; };
+  indefinida.addEventListener("change", sincronizar);
+  sincronizar();
+});

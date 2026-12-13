@@ -8,7 +8,7 @@ os.environ.setdefault("POSTGRES_URL", "postgresql://user:pass@localhost:5432/tes
 os.environ.setdefault("REDIS_URL", "redis://localhost:6379/15")
 os.environ.setdefault("OPENAI_API_KEY", "")
 
-from src.application import human_intervention
+from src.application import anti_bot, human_intervention
 from src.application.conversation_orchestrator import ConversationOrchestrator
 from src.domain.entities import Channel, InboundMessage, MessageType
 
@@ -21,11 +21,13 @@ _PALABRAS = {
     "tareas": {
         "id": 1,
         "palabra": "tareas",
+        "pausa_horas": 24,
         "textos": ["Para iniciar con el curso teórico...\nMOTOCICLETA: enlace"],
     },
     "transporte": {
         "id": 2,
         "palabra": "transporte",
+        "pausa_horas": None,
         "textos": ["Para iniciar con el curso teórico de transporte público..."],
     },
 }
@@ -78,7 +80,9 @@ class KeywordFlowTests(unittest.TestCase):
         repo.block_user.assert_called_once_with(
             "50688888888",
             reason="Flujo keyword tareas",
+            hours=24,
             channel=Channel.WHATSAPP,
+            preservar_otras_pausas=True,
         )
         registry_mock.assert_called_once_with("50688888888", "Cliente", Channel.WHATSAPP, "tareas")
         register_mock.assert_called_once_with(Channel.WHATSAPP, "50688888888")
@@ -100,7 +104,7 @@ class KeywordFlowTests(unittest.TestCase):
         ):
             actions = ConversationOrchestrator().handle(self._message(" transporte "))
 
-        repo.block_user.assert_called_once()
+        self.assertEqual(repo.block_user.call_args.kwargs["hours"], 0)
         self.assertEqual(len(actions), 1)
         self.assertIn("transporte público", actions[0].text)
         self.assertNotIn("MOTOCICLETA", actions[0].text)
@@ -155,7 +159,9 @@ class KeywordFlowTests(unittest.TestCase):
                 repo.block_user.assert_called_once_with(
                     "50688888888",
                     reason=reason,
+                    hours=_PALABRAS[keyword]["pausa_horas"] or 0,
                     channel=Channel.WHATSAPP,
+                    preservar_otras_pausas=True,
                 )
                 registry_mock.assert_called_once_with("50688888888", "Cliente", Channel.WHATSAPP, keyword)
                 register_mock.assert_called_once_with(Channel.WHATSAPP, "50688888888")
@@ -176,7 +182,7 @@ class KeywordFlowTests(unittest.TestCase):
         ):
             with self.subTest(keyword=keyword):
                 repo = MagicMock()
-                repo.is_blocked_for_reason.return_value = True
+                repo.is_blocked_for_reason.side_effect = lambda _, reason, **kw: reason == human_intervention.MOTIVO_PAUSA_IA
 
                 with patch(
                     "src.application.conversation_orchestrator.PostgresUserRepo",
@@ -192,11 +198,15 @@ class KeywordFlowTests(unittest.TestCase):
                 ), patch("src.application.conversation_orchestrator.cancel_scheduled_tasks"):
                     actions = ConversationOrchestrator().handle(self._message(keyword))
 
-                repo.is_blocked_for_reason.assert_not_called()
+                repo.is_blocked_for_reason.assert_called_once_with(
+                    "50688888888", anti_bot.MOTIVO_PAUSA, channel=Channel.WHATSAPP
+                )
                 repo.block_user.assert_called_once_with(
                     "50688888888",
                     reason=f"Flujo keyword {keyword}",
+                    hours=_PALABRAS[keyword]["pausa_horas"] or 0,
                     channel=Channel.WHATSAPP,
+                    preservar_otras_pausas=True,
                 )
                 schedule_mock.assert_called_once()
                 self.assertEqual(len(actions), 1)
@@ -204,18 +214,16 @@ class KeywordFlowTests(unittest.TestCase):
 
     def test_non_keyword_stays_silent_during_owner_intervention_pause(self):
         repo = MagicMock()
-        repo.is_blocked_for_reason.return_value = True
+        repo.is_blocked_for_reason.side_effect = lambda _, reason, **kw: reason == human_intervention.MOTIVO_PAUSA_IA
 
         with patch("src.application.conversation_orchestrator.PostgresUserRepo", return_value=repo), patch(
             "src.application.conversation_orchestrator.ConversationLogRepository.log_inbound"
         ), patch("src.application.conversation_orchestrator.BufferService.add_message") as add_message:
             actions = ConversationOrchestrator().handle(self._message("Necesito ayuda"))
 
-        repo.is_blocked_for_reason.assert_called_once_with(
-            "50688888888",
-            human_intervention.MOTIVO_PAUSA_IA,
-            channel=Channel.WHATSAPP,
-        )
+        assert [call.args[1] for call in repo.is_blocked_for_reason.call_args_list] == [
+            anti_bot.MOTIVO_PAUSA, human_intervention.MOTIVO_PAUSA_IA,
+        ]
         add_message.assert_not_called()
         self.assertEqual(actions, [])
 

@@ -17,10 +17,7 @@
 # ponlo en el .env: DASHBOARD_PORT=8020, POSTGRES_PORT=5432, REDIS_PORT=6379,
 # QDRANT_PORT=6333, QDRANT_GRPC_PORT=6334, WEBHOOK_PORT=8010.
 
-x-bot-environment: &bot-environment
-  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
-  OPENAI_API_KEY: ${OPENAI_API_KEY}
-  OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.4-mini}
+x-modelos-entorno: &modelos-entorno
   OPENAI_MODEL_AUXILIAR: ${OPENAI_MODEL_AUXILIAR:-gpt-5.4-nano}
   OPENAI_REASONING_EFFORT_AUXILIAR: ${OPENAI_REASONING_EFFORT_AUXILIAR:-none}
   OPENAI_MODEL_RAG: ${OPENAI_MODEL_RAG:-}
@@ -29,6 +26,14 @@ x-bot-environment: &bot-environment
   OPENAI_REASONING_EFFORT_RECORDATORIOS: ${OPENAI_REASONING_EFFORT_RECORDATORIOS:-}
   OPENAI_MODEL_SUPERVISOR: ${OPENAI_MODEL_SUPERVISOR:-gpt-6.1-sol}
   OPENAI_REASONING_EFFORT_SUPERVISOR: ${OPENAI_REASONING_EFFORT_SUPERVISOR:-low}
+  OPENAI_MODEL_ESPECIALISTA: ${OPENAI_MODEL_ESPECIALISTA:-gpt-5.4-mini}
+  OPENAI_REASONING_EFFORT: ${OPENAI_REASONING_EFFORT:-none}
+
+x-bot-environment: &bot-environment
+  <<: *modelos-entorno
+  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+  OPENAI_API_KEY: ${OPENAI_API_KEY}
+  OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.4-mini}
   EVAL_JUDGE_MODEL: ${EVAL_JUDGE_MODEL:-gpt-4o-mini}
   POSTGRES_URL: postgresql://${POSTGRES_USER:-mi_usuario_db}:${POSTGRES_PASSWORD:-mi_password_seguro}@postgres:5432/${POSTGRES_DB:-mi_base_de_datos}
   REDIS_URL: redis://redis:6379/0
@@ -52,6 +57,7 @@ x-bot-environment: &bot-environment
   MSG_DELAY_MAX: ${MSG_DELAY_MAX}
 
 x-dashboard-environment: &dashboard-environment
+  <<: *modelos-entorno
   POSTGRES_URL: postgresql://${POSTGRES_USER:-mi_usuario_db}:${POSTGRES_PASSWORD:-mi_password_seguro}@postgres:5432/${POSTGRES_DB:-mi_base_de_datos}
   SESSION_SECRET: ${SESSION_SECRET:-secreto-solo-para-desarrollo-local}
   # En local no hay HTTPS: con COOKIE_SECURE=true el navegador no mandaría la cookie.

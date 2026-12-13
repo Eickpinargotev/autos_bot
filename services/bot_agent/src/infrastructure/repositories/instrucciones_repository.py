@@ -1,7 +1,11 @@
 """Prompts comerciales y recordatorios activos del proyecto."""
 
+import re
+
+from psycopg2.errors import UndefinedColumn, UndefinedTable
+
 from src.application.project_context import proyecto_actual
-from src.infrastructure.repositories.postgres_conn import consultar_uno
+from src.infrastructure.repositories.postgres_conn import consultar, consultar_uno
 
 TIPOS = frozenset({
     "supervisor", "general", "curso_teorico", "alquiler", "clases",
@@ -14,7 +18,7 @@ def activas(tipo: str = "principal") -> str:
     if not proyecto_id:
         return ""
     tipo = str(tipo or "principal").strip().lower()
-    if tipo not in TIPOS:
+    if tipo not in TIPOS and not re.fullmatch(r"sub_[0-9a-f]{12}", tipo):
         return ""
     try:
         fila = consultar_uno(
@@ -27,6 +31,37 @@ def activas(tipo: str = "principal") -> str:
         return ""
     contenido = str((fila or {}).get("contenido") or "").strip()
     return contenido
+
+
+def subagentes_activos() -> dict[str, str] | None:
+    proyecto_id = proyecto_actual()
+    if not proyecto_id:
+        return None
+    try:
+        filas = consultar(
+            """
+            SELECT a.tipo, a.nombre FROM proyecto_subagentes a
+            JOIN clientes_whatsapp proyecto ON proyecto.id = a.proyecto_id
+            WHERE a.proyecto_id = %s AND a.activo
+              AND (proyecto.modo_atencion <> 'recepcion_simple' OR LEFT(a.tipo, 4) = 'sub_')
+            ORDER BY a.tipo
+            """,
+            (proyecto_id,),
+        )
+    except UndefinedTable:
+        return None
+    return {fila["tipo"].upper(): fila["nombre"] for fila in filas}
+
+
+def rag_habilitado() -> bool:
+    proyecto_id = proyecto_actual()
+    if not proyecto_id:
+        return True
+    try:
+        fila = consultar_uno("SELECT rag_habilitado FROM clientes_whatsapp WHERE id = %s", (proyecto_id,))
+    except UndefinedColumn:
+        return True
+    return bool((fila or {}).get("rag_habilitado", True))
 
 
 def configuracion_recordatorios() -> dict:
@@ -119,3 +154,25 @@ def textos_recordatorios_publicidad() -> list[str]:
             print(f"Error leyendo textos de publicidad: {exc}")
     return [(fila or {}).get(f"publicidad_recordatorio_{i}_texto") or original
             for i, original in enumerate(TEXTOS_PUBLICIDAD_ORIGINALES, 1)]
+
+
+def modelo_configurado(tipo: str, recomendado: str) -> tuple[str, str] | None:
+    proyecto_id = proyecto_actual()
+    if not proyecto_id:
+        return None
+    try:
+        fila = consultar_uno(
+            """
+            SELECT o.modelo, p.esfuerzo
+            FROM proyecto_modelos_agente p
+            JOIN opciones_modelo_agente o
+              ON o.familia = p.familia AND o.modelo = COALESCE(p.modelo, %s)
+            WHERE p.proyecto_id = %s AND p.tipo = %s AND p.esfuerzo = ANY(o.esfuerzos)
+              AND (o.retiro IS NULL OR o.retiro > CURRENT_DATE)
+            """,
+            (recomendado, proyecto_id, tipo),
+        )
+    except (UndefinedTable, UndefinedColumn):
+        # El dashboard puede estar aplicando migraciones al arrancar.
+        return None
+    return (fila["modelo"], fila["esfuerzo"]) if fila else None

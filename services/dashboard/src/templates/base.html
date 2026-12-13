@@ -6,7 +6,7 @@
   <title>{% block titulo %}Panel{% endblock %} · Base de Control</title>
   {# El ?v= se sube al cambiar el CSS o el JS: sin él, un navegador con la
      versión anterior en caché mezclaría estilos viejos con el marcado nuevo. #}
-  <link rel="stylesheet" href="/static/app.css?v=32">
+  <link rel="stylesheet" href="/static/app.css?v=41">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14'>📊</text></svg>">
 </head>
 {% import "_iconos.html" as iconos %}
@@ -167,7 +167,7 @@
 
   {% if usuario and usuario.suplantado_por %}
   <div class="suplantando">
-    <span>Soporte · <strong>{{ proyecto.nombre if proyecto else usuario.usuario }}</strong></span>
+    <span>Soporte · <strong>{{ usuario.usuario }}</strong>{% if proyecto %} · {{ proyecto.nombre }}{% endif %}</span>
     <form method="post" action="/salir-de-cuenta" style="display:inline">
       <button class="mini">Volver a mi cuenta</button>
     </form>
@@ -203,6 +203,6 @@
   {% if error %}<div class="toast malo">{{ error }}<button class="cerrar" aria-label="Cerrar">×</button></div>{% endif %}
 </div>
 
-<script src="/static/app.js?v=32"></script>
+<script src="/static/app.js?v=41"></script>
 </body>
 </html>

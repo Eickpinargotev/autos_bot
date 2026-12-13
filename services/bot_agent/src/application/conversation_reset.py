@@ -29,7 +29,10 @@ from src.infrastructure.repositories.conversation_state_repo import Conversation
 # Claves por conversación que dejan de tener sentido cuando el hilo se borra.
 # El estado se limpia aparte (`ConversationStateRepo.clear`) y los recordatorios
 # también, porque además de la clave hay que revocar la tarea en el broker.
-_CLAVES = ("buffer", "buffer_seq", "processing", "img_limit")
+_CLAVES = (
+    "buffer", "buffer_seq", "processing", "img_limit", "ad_details",
+    "ad_report_context", "ad_report_consumed", "ad_reminder_stage", "joined_group",
+)
 
 
 def olvidar_conversacion(channel: Channel | str, user_id: str) -> dict[str, int]:

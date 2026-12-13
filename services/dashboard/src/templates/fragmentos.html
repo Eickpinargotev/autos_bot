@@ -8,6 +8,8 @@
     <details class="opciones">
       <summary class="boton" aria-label="Más opciones">{{ iconos.icono("mas") }}</summary>
       <div class="opciones-lista">
+        <a class="boton" href="/agente/fragmentos.json" download>Descargar fragmentos</a>
+        <button type="button" data-abre="importar-fragmentos">Cargar fragmentos</button>
         <button type="button" data-abre="nueva-categoria">Nueva categoría</button>
       </div>
     </details>
@@ -24,6 +26,22 @@
     {% endfor %}
   </div>
 </dialog>
+<dialog class="flotante" id="importar-fragmentos">
+  <div class="cabecera">
+    <h2>Cargar fragmentos</h2>
+    <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
+  </div>
+  <form class="cuerpo" method="post" enctype="multipart/form-data" action="/agente/fragmentos/importar">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label for="archivo-fragmentos">Archivo JSON</label>
+    <input id="archivo-fragmentos" type="file" name="archivo" accept=".json,application/json" required>
+    <footer class="pie-dialogo-prompt">
+      <button type="button" class="mini" data-cierra>Cancelar</button>
+      <button type="submit" class="primario">Importar</button>
+    </footer>
+  </form>
+</dialog>
+
 <dialog class="flotante" id="nueva-categoria">
   <div class="cabecera"><h2>Nueva categoría</h2><button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button></div>
   <div class="cuerpo">
@@ -50,7 +68,7 @@
   <section class="panel categoria-fragmentos {{ '' if categoria.activa else 'archivada' }}">
     <header class="categoria-fragmentos-cabecera">
       <div>
-        <div class="linea"><h2><button type="button" class="desplegar-categoria" aria-expanded="true"
+        <div class="linea"><h2 id="categoria-fragmentos-{{ categoria.id }}"><button type="button" class="desplegar-categoria" aria-expanded="true"
             aria-controls="grupo-{{ categoria.id }}">{{ categoria.nombre }}</button></h2><code>{{ categoria.codigo }}</code>{% if not categoria.activa %}<span class="pastilla">Archivada</span>{% endif %}</div>
         <p class="sub">{{ categoria.fragmentos | length }} fragmento{{ '' if categoria.fragmentos | length == 1 else 's' }}</p>
       </div>
@@ -64,23 +82,35 @@
       </div>
     </header>
 
-    <div class="lista-fragmentos" id="grupo-{{ categoria.id }}">
-    {% for fragmento in categoria.fragmentos %}
-      <article data-catalogo-item="" class="fila-fragmento {{ '' if fragmento.activo and categoria.activa else 'archivada' }}">
-        <div>
-          <span class="credencial referencia-fragmento">{{ fragmento.fragment_id }}</span>
-          <button type="button" class="mini" data-copiar="{{ fragmento.fragment_id }}" aria-label="Copiar referencia">Copiar</button>
-          {% if fragmento.variante_de_id %}<span class="pastilla">Variante automática</span>{% endif %}
-          <p>{{ fragmento.mensajes[0] | truncate(130) if fragmento.mensajes else 'Sin mensajes' }}</p>
-        </div>
-        <div class="meta-fragmento">
-          <span>v{{ fragmento.version }}</span>
-          <button type="button" data-abre="fragmento-{{ fragmento.id }}" data-carga="/agente/fragmentos/{{ fragmento.id }}/detalle"
-                  data-carga-en="fragmento-{{ fragmento.id }}-contenido" class="mini">Editar</button>
-          <span>{{ fragmento.mensajes | length }} mensaje{{ '' if fragmento.mensajes | length == 1 else 's' }}</span>
-        </div>
-      </article>
-    {% else %}<p class="vacio">Todavía no hay fragmentos en esta categoría.</p>{% endfor %}
+    <div id="grupo-{{ categoria.id }}">
+    {% if categoria.fragmentos %}
+    <table class="lista-fragmentos" aria-labelledby="categoria-fragmentos-{{ categoria.id }}">
+      <thead>
+        <tr><th scope="col">Código</th><th scope="col">Vista previa</th></tr>
+      </thead>
+      <tbody>
+        {% for fragmento in categoria.fragmentos %}
+        <tr data-catalogo-item="" class="fila-fragmento {{ '' if fragmento.activo and categoria.activa else 'archivada' }}">
+          <td>
+            <button class="credencial referencia-fragmento" type="button" data-copiar
+                    aria-label="Copiar código {{ fragmento.fragment_id }}">{{ fragmento.fragment_id }}</button>
+          </td>
+          <td>
+            <button class="vista-previa-fragmento" type="button"
+                    aria-label="Abrir fragmento {{ fragmento.fragment_id }}" aria-haspopup="dialog"
+                    aria-describedby="vista-previa-fragmento-{{ fragmento.id }}"
+                    data-abre="fragmento-{{ fragmento.id }}" data-carga="/agente/fragmentos/{{ fragmento.id }}/detalle"
+                    data-carga-en="fragmento-{{ fragmento.id }}-contenido">
+              <span id="vista-previa-fragmento-{{ fragmento.id }}">{{ fragmento.mensajes[0].split() | join(' ') | truncate(100, true, '…', 0) if fragmento.mensajes else 'Sin mensajes' }}</span>
+            </button>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p class="vacio">Todavía no hay fragmentos en esta categoría.</p>
+    {% endif %}
     </div>
   </section>
 

@@ -169,6 +169,31 @@ class IntegracionConSeguimientoTests(unittest.TestCase):
         self.assertEqual(evento.call_args.kwargs["tokens_cacheados"], 200)
         self.assertEqual(evento.call_args.kwargs["tokens_salida"], 300)
 
+    def test_escrituras_cache_del_diagnostico_y_desglose_de_12h(self):
+        from src.infrastructure.repositories.precios_repository import PrecioModelo
+
+        sol = PrecioModelo(2, 0.10, 10)
+        mini = PrecioModelo(0.75, 0.075, 4.50)
+        casos = [
+            (sol, SimpleNamespace(input_tokens=6769, output_tokens=124,
+                input_tokens_details=SimpleNamespace(cached_tokens=6416, cache_write_tokens=227,
+                    cache_write_tokens_details=SimpleNamespace(ttl_30m_tokens=227, ttl_12h_tokens=0))), 2701),
+            (mini, _usage(6665, 4608, 159), 2604),
+            (sol, SimpleNamespace(prompt_tokens=2013, completion_tokens=74,
+                prompt_tokens_details=SimpleNamespace(cached_tokens=0, cache_write_tokens=2010)), 5771),
+            (mini, _usage(6724, 4608, 34), 2086),
+            (sol, SimpleNamespace(input_tokens=1000, output_tokens=50,
+                input_tokens_details=SimpleNamespace(cached_tokens=100, cache_write_tokens=500,
+                    cache_write_tokens_details=SimpleNamespace(ttl_30m_tokens=200, ttl_12h_tokens=300))), 3310),
+        ]
+        with patch.object(svc.redis_client, "pipeline"), patch.object(
+            svc.billing_repository, "registrar_evento_llm"
+        ) as evento:
+            for precio, uso, esperado in casos:
+                with self.subTest(esperado=esperado), patch.object(svc.precios_repository, "precio_de", return_value=precio):
+                    svc.registrar_uso_llm("5061", Channel.WHATSAPP, uso)
+                    self.assertEqual(evento.call_args.kwargs["costo_real_microusd"], esperado)
+
     def test_el_modelo_que_atendio_llega_al_libro_mayor(self):
         """Sin esto, el desglose por modelo del panel sería inventado."""
         with patch.object(svc.redis_client, "pipeline", return_value=MagicMock()), patch.object(

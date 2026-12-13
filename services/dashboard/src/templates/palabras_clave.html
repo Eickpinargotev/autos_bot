@@ -15,6 +15,22 @@
 </span>
 {% endmacro %}
 
+{% macro campos_pausa(id, horas) %}
+<div style="margin:12px 0">
+  <input type="hidden" name="editar_pausa" value="true">
+  <label for="pausa-horas-{{ id }}">Pausa del agente (horas)</label>
+  <div class="linea">
+    <input id="pausa-horas-{{ id }}" type="number" name="pausa_horas" min="24" step="1"
+           value="{{ horas if horas is not none else 24 }}" required {{ 'disabled' if horas is none }}>
+    <label class="linea" style="margin:0">
+      <input type="checkbox" name="pausa_indefinida" value="true"
+             data-pausa-indefinida="pausa-horas-{{ id }}" {{ 'checked' if horas is none }}>
+      Indefinida
+    </label>
+  </div>
+</div>
+{% endmacro %}
+
 {% block contenido %}
 <header class="titulo-con-acciones">
   <h1>Palabras clave</h1>
@@ -104,8 +120,11 @@
           <label for="palabra-txt-{{ p.id }}">Palabra clave exacta</label>
           <div class="linea">
             <input id="palabra-txt-{{ p.id }}" name="palabra" value="{{ p.palabra }}" required style="flex:1">
-            <button class="primario">Guardar</button>
           </div>
+          {% if not proyecto or proyecto.modo_atencion != 'recepcion_simple' %}
+          {{ campos_pausa(p.id, p.pausa_horas) }}
+          {% endif %}
+          <button class="primario">Guardar</button>
         </form>
         <hr class="separador">
 
@@ -244,7 +263,9 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label for="palabra">Palabra</label>
       <input id="palabra" name="palabra" required placeholder="examen" style="width:100%">
-
+      {% if not proyecto or proyecto.modo_atencion != 'recepcion_simple' %}
+      {{ campos_pausa('nueva', 24) }}
+      {% endif %}
       <div class="linea" style="justify-content:flex-end">
         <button class="mini" type="button" data-cierra>Cancelar</button>
         <button class="primario">Crear</button>

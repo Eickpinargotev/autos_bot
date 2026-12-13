@@ -1,11 +1,13 @@
 """Capas comerciales editables y configuración de recordatorios por proyecto."""
 
 import json
+import re
 from typing import Any
 
 import psycopg2.extras
 
 from src.db import pool
+from src.services import subagentes
 
 LIMITE = 20000
 LIMITE_ARCHIVO = 2 * 1024 * 1024
@@ -89,7 +91,7 @@ PROMPT_RECORDATORIO_INICIAL = (
 
 def _tipo_valido(tipo: str) -> str:
     tipo = str(tipo or "").strip().lower()
-    if tipo not in TIPOS:
+    if tipo not in TIPOS and not re.fullmatch(r"sub_[0-9a-f]{12}", tipo):
         raise ValueError("Tipo de prompt desconocido.")
     return tipo
 
@@ -145,29 +147,54 @@ def todas_para_panel(proyecto_id: int, limite_historial: int = 20) -> dict[str, 
     return salida
 
 
-def activas_para_panel(proyecto_id: int) -> dict[str, dict[str, Any]]:
+def metadatos_del_proyecto(proyecto_id: int, *, catalogo=None) -> dict[str, dict]:
+    agentes = subagentes.listar(proyecto_id) if catalogo is None else catalogo
+    return {
+        "supervisor": {
+            **METADATOS["supervisor"], "nombre": "Orquestador",
+            "descripcion": "Atiende las consultas y las deriva a un subagente cuando corresponde.",
+        },
+        **{
+            a["tipo"]: {
+                "nombre": a["nombre"],
+                "codigo": METADATOS.get(a["tipo"], {}).get("codigo", a["tipo"].upper()),
+                "destino": a["tipo"].upper(),
+                "descripcion": a["descripcion"] or METADATOS.get(a["tipo"], {}).get("descripcion", ""),
+                "actualizado_en": a["actualizado_en"],
+                "activo": a["activo"],
+            }
+            for a in agentes
+        },
+        "recordatorio": METADATOS["recordatorio"],
+        "rag": METADATOS["rag"],
+    }
+
+
+def activas_para_panel(proyecto_id: int, tipos=None) -> dict[str, dict[str, Any]]:
     """Los prompts vigentes; los historiales se cargan al abrirlos."""
+    tipos = tuple(metadatos_del_proyecto(proyecto_id) if tipos is None else tipos)
     filas = pool.consultar(
         "SELECT * FROM proyecto_instrucciones "
         "WHERE proyecto_id = %s AND activa AND tipo = ANY(%s)",
-        (int(proyecto_id), list(TIPOS_EDITABLES)),
+        (int(proyecto_id), list(tipos)),
     )
     por_tipo = {fila["tipo"]: fila for fila in filas}
     return {
         tipo: por_tipo.get(tipo) or {
             "version": 0, "tipo": tipo, "contenido": "", "activa": True
         }
-        for tipo in TIPOS_EDITABLES
+        for tipo in tipos
     }
 
 
 def exportar(proyecto: dict) -> str:
-    activas = activas_para_panel(proyecto["id"])
+    metadatos = metadatos_del_proyecto(proyecto["id"])
+    activas = activas_para_panel(proyecto["id"], metadatos)
     return json.dumps({
         "proyecto": {"id": proyecto["id"], "nombre": proyecto["nombre"]},
         "prompts": {
             tipo: {
-                "agente": METADATOS[tipo]["codigo"],
+                "agente": metadatos[tipo]["codigo"],
                 "version": fila["version"] or None,
                 "actualizado_en": fila["creado_en"].isoformat() if fila.get("creado_en") else None,
                 "contenido": fila["contenido"] if fila["version"] else None,
@@ -192,15 +219,16 @@ def importar(proyecto_id: int, archivo: bytes, usuario: str) -> int:
     prompts = datos.get("prompts")
     if not isinstance(prompts, dict) or not prompts:
         raise ValueError("El archivo debe incluir al menos un prompt.")
+    metadatos = metadatos_del_proyecto(proyecto_id)
     contenidos = {}
     for tipo, fila in prompts.items():
-        if tipo not in TIPOS_EDITABLES or not isinstance(fila, dict) or "contenido" not in fila:
+        if tipo not in metadatos or not isinstance(fila, dict) or "contenido" not in fila:
             raise ValueError("El archivo contiene un prompt con formato o tipo desconocido.")
         contenido = fila["contenido"]
         if contenido is None and fila.get("version") is None:
             continue
         if not isinstance(contenido, str):
-            raise ValueError(f"El contenido de {METADATOS[tipo]['nombre']} debe ser texto.")
+            raise ValueError(f"El contenido de {metadatos[tipo]['nombre']} debe ser texto.")
         contenidos[tipo] = _normalizar(contenido, tipo)
     guardados = _guardar_versiones(proyecto_id, contenidos, usuario)
     return sum(not fila.get("sin_cambios") for fila in guardados.values())
@@ -227,28 +255,39 @@ def _normalizar(contenido: str, tipo: str) -> str:
 
 
 def guardar(
-    proyecto_id: int, contenido: str, usuario: str, tipo: str = "principal"
+    proyecto_id: int, contenido: str, usuario: str, tipo: str = "principal",
+    *, seleccion: tuple[str, str | None] | None = None,
 ) -> dict[str, Any]:
     tipo = _tipo_valido(tipo)
-    return _guardar_versiones(proyecto_id, {tipo: _normalizar(contenido, tipo)}, usuario)[tipo]
+    return _guardar_versiones(
+        proyecto_id, {tipo: _normalizar(contenido, tipo)}, usuario,
+        seleccion=seleccion,
+    )[tipo]
 
 
 def _guardar_versiones(
     proyecto_id: int, contenidos: dict[str, str], usuario: str,
+    *, seleccion: tuple[str, str | None] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    from src.services import fragmentos
+    from src.services import fragmentos, modelos_agente
 
     guardados = {}
     if not contenidos:
         return guardados
-    orden = sorted(TIPOS)
     # Un lote toma los mismos candados que el editor, siempre en el mismo orden.
     with pool.conexion(autocommit=False) as conn:
         with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            fragmentos.bloquear_catalogo(cur, proyecto_id)
             for tipo in sorted(contenidos):
-                cur.execute(
-                    "SELECT pg_advisory_xact_lock(%s, %s)",
-                    (int(proyecto_id), orden.index(tipo) + 1),
+                if tipo.startswith("sub_"):
+                    cur.execute(
+                        "SELECT 1 FROM proyecto_subagentes WHERE proyecto_id = %s AND tipo = %s",
+                        (proyecto_id, tipo),
+                    )
+                    if not cur.fetchone():
+                        raise ValueError("El subagente no pertenece al proyecto.")
+                cambio_modelo = seleccion is not None and modelos_agente.guardar(
+                    cur, proyecto_id, tipo, *seleccion,
                 )
                 contenido = contenidos[tipo]
                 cur.execute(
@@ -257,7 +296,7 @@ def _guardar_versiones(
                 )
                 actual = cur.fetchone()
                 if actual and actual["contenido"].strip() == contenido:
-                    guardados[tipo] = {**actual, "sin_cambios": True}
+                    guardados[tipo] = {**actual, "sin_cambios": not cambio_modelo}
                     continue
                 fragmentos.validar_referencias_prompt(proyecto_id, tipo, contenido, cursor=cur)
                 cur.execute(

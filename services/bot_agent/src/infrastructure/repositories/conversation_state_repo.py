@@ -1,5 +1,10 @@
+from __future__ import annotations
+
+
 import json
 from dataclasses import asdict, dataclass, field
+
+from redis.exceptions import WatchError
 
 from src.application.buffer_service import redis_client, scoped_key
 from src.core.config import settings
@@ -47,6 +52,33 @@ class ConversationStateRepo:
             json.dumps(asdict(state), ensure_ascii=False),
             ex=CONVERSATION_STATE_TTL_SECONDS,
         )
+
+    @staticmethod
+    def registrar_fragmentos_enviados(
+        channel: Channel | str, user_id: str, esperado: ConversationState,
+        intentados: set[str], enviados: dict[str, list[str]],
+    ) -> None:
+        if not intentados or not esperado.conversation_history:
+            return
+        key = scoped_key("conversation_state", channel, user_id)
+        datos_esperados = asdict(esperado)
+        try:
+            with redis_client.pipeline() as pipe:
+                pipe.watch(key)
+                actual = pipe.get(key)
+                if not actual or json.loads(actual) != datos_esperados:
+                    return
+                turno = datos_esperados["conversation_history"][-1]
+                no_enviados = {f"[[frag:{codigo}]]" for codigo in intentados - enviados.keys()}
+                turno["bot"] = [parte for parte in turno.get("bot", []) if parte not in no_enviados]
+                if enviados:
+                    turno["fragmentos_enviados"] = enviados
+                pipe.multi()
+                pipe.set(key, json.dumps(datos_esperados, ensure_ascii=False), keepttl=True)
+                pipe.execute()
+        except WatchError:
+            # Una intervención o un turno posterior ya cambió el historial.
+            return
 
     @staticmethod
     def clear(channel: Channel | str, user_id: str):

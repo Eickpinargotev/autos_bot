@@ -1,15 +1,19 @@
-from src.infrastructure.repositories import conversation_audit_repository as audit
 import re
+from datetime import datetime, timezone
+
+from src.infrastructure.repositories import conversation_audit_repository as audit
 
 from src.application import seguimiento_service
-from src.application.buffer_service import BufferService, redis_client, scoped_key
+from src.application.buffer_service import ENCABEZADO_CITA, BufferService, redis_client, scoped_key
 from src.application.message_catalog import mensajes_del_negocio, mensajes_db
-from src.application import human_intervention
+from src.application import anti_bot, human_intervention
 from src.application.runtime_context import (
     AD_REPORT_TEXT,
     MEDIA_REPORT_CONTEXT,
     WELCOME_REPORT_CONTEXT,
     clear_user_runtime_context,
+    cerrar_publicidad_por_ingreso,
+    publicidad_ya_atendida,
     consume_ad_report,
     consume_keyword_report,
     consume_welcome_context,
@@ -24,7 +28,9 @@ from src.infrastructure.repositories.report_repository import ReportRepository
 from src.infrastructure.repositories.conversation_log_repository import ConversationLogRepository
 from src.infrastructure.repositories.keyword_registry_repository import KeywordRegistryRepository
 from src.infrastructure.repositories import clientes_whatsapp_repo, palabras_clave_repository
+from src.infrastructure.channels.outbound_coordinator import turno_de_salida
 from src.infrastructure.tasks.celery_app import (
+    cancel_ad_reminder_stage,
     cancel_scheduled_tasks,
     process_buffered_messages,
     schedule_keyword_programmed_messages,
@@ -105,7 +111,7 @@ class ConversationOrchestrator:
 
     def handle(self, message: InboundMessage) -> list[OrchestratorAction]:
         correlation = message.message_id or audit.context().get("correlation_id") or audit.new_correlation()
-        from datetime import datetime, timezone
+        recibido = datetime.now(timezone.utc)
         raw = (message.raw_payload or {}).get("data", {}).get("messages", {})
         sent_at = raw.get("messageTimestamp") if isinstance(raw, dict) else None
         try:
@@ -119,9 +125,9 @@ class ConversationOrchestrator:
                 metadata={"message_type": message.message_type.value, "provider_sent_at": sent_at, "status": message.event_type},
                 dedup_key=f"message:{message.message_id}" if message.message_id else None)
             with audit.scope(event_id=event, actor={"kind": "system"}):
-                return self._handle_audited(message)
+                return self._handle_audited(message, recibido)
 
-    def _handle_audited(self, message: InboundMessage) -> list[OrchestratorAction]:
+    def _handle_audited(self, message: InboundMessage, recibido: datetime) -> list[OrchestratorAction]:
         if message.from_me:
             self._branch(message, "human_intervention")
             return self._handle_intervencion_humana(message)
@@ -151,6 +157,16 @@ class ConversationOrchestrator:
             return []
 
         repo = PostgresUserRepo()
+        if anti_bot.en_pausa(repo, message.channel, message.user_id):
+            self._branch(message, "temporary_block", {"source": "anti_bot"})
+            return []
+        if message.event_type == "message" and not es_borrado:
+            texto = (message.text or "") if message.message_type == MessageType.TEXT else ""
+            motivo = anti_bot.evaluar(message.channel, message.user_id, "entrada", texto, ahora=recibido)
+            if motivo:
+                self._branch(message, "temporary_block", {"source": "anti_bot"})
+                anti_bot.pausar(message.channel, message.user_id, message.user_name, motivo)
+                return []
 
         # Los textos resuelven primero las palabras clave. Incluso una pausa
         # iniciada porque escribió el dueño debe permitir esos disparadores;
@@ -195,6 +211,8 @@ class ConversationOrchestrator:
             return []
 
         if message.message_type in _NODO_POR_MEDIA:
+            if clientes_whatsapp_repo.es_recepcion_simple():
+                return [self._send(message, "Gracias por el archivo. ¿Puede indicarnos por texto en qué le ayudamos?")]
             self._branch(message, "media_auto_reply", {"message_type": message.message_type.value})
             return self._responder_por_media(message, _NODO_POR_MEDIA[message.message_type])
 
@@ -240,10 +258,15 @@ class ConversationOrchestrator:
         # Se evalúan antes de cualquier pausa temporal, incluida la causada por
         # una intervención del dueño. El bloqueo permanente ya fue aplicado en
         # `handle` y es el único que impide iniciar este flujo.
+        simple = clientes_whatsapp_repo.es_recepcion_simple()
         palabra = palabras_clave_repository.buscar(text)
         if palabra:
             self._branch(message, "keyword", {"keyword": palabra.get("palabra", "")})
-            return self._handle_keyword_flow(message, palabra, repo)
+            if simple and repo.is_blocked(message.user_id, channel=message.channel, include_permanent=False):
+                return []
+            acciones = self._handle_keyword_flow(message, palabra, repo, solo_respuesta=simple)
+            if acciones or not simple:
+                return acciones
 
         if repo.is_blocked_for_reason(
             message.user_id,
@@ -267,8 +290,9 @@ class ConversationOrchestrator:
             clear_user_runtime_context(message.channel, message.user_id, cancel_scheduled=True, clear_reports=True)
             return [self._send(message, "Usuario bloqueado.")]
 
+        modo = "desactivada" if simple else clientes_whatsapp_repo.modo_publicidad(message.channel.value)
         match_grupo = re.search(r'grupo\["(.*?)"\]', text, re.IGNORECASE)
-        if match_grupo:
+        if modo != "desactivada" and match_grupo:
             if not has_ad_context(message.channel, message.user_id):
                 return []
             return self._handle_group_join(message)
@@ -283,11 +307,13 @@ class ConversationOrchestrator:
         # `externalAdReply.body`, traducida por Wasender a este campo separado.
         # Solo se dispara si coincide con una CLAVE que ya existe en Mensajes:
         # nunca se ejecuta una instrucción arbitraria incluida en el anuncio.
-        if message.advertisement_text:
+        if modo != "desactivada" and message.advertisement_text:
             from src.application.publicidad_service import PublicidadService
 
             clave_publicidad = PublicidadService._buscar_clave(message.advertisement_text)
-            if clave_publicidad:
+            if clave_publicidad and not (
+                modo == "conversacional" and publicidad_ya_atendida(message.channel, message.user_id)
+            ):
                 self._branch(
                     message,
                     "advertising",
@@ -299,7 +325,10 @@ class ConversationOrchestrator:
                 return []
 
         match_add = re.search(r'add\["(.*?)"\]', text, re.IGNORECASE)
-        if match_add:
+        if modo == "conversacional" and match_add and publicidad_ya_atendida(message.channel, message.user_id):
+            return []
+
+        if modo != "desactivada" and match_add:
             self._branch(message, "advertising", {"city": match_add.group(1)})
             from src.application.publicidad_service import PublicidadService
             PublicidadService.handle_publicidad_entry(message.user_id, match_add.group(1), message.user_name, message.channel)
@@ -308,7 +337,7 @@ class ConversationOrchestrator:
         scheduled_key = scoped_key("scheduled_tasks", message.channel, message.user_id)
         is_in_ad_flow = redis_client.exists(scheduled_key)
 
-        if is_in_ad_flow:
+        if modo == "clasica" and is_in_ad_flow:
             self._branch(message, "advertising_wait")
             return []
 
@@ -320,7 +349,7 @@ class ConversationOrchestrator:
         # contenga un enlace, aunque venga con una pregunta al lado (decisión
         # del negocio); si algún día se prefiere que la pregunta la conteste el
         # agente, la condición a cambiar es esta y solo esta.
-        if _ENLACE.search(text):
+        if not simple and _ENLACE.search(text):
             self._branch(message, "link_auto_reply")
             return self._responder_por_media(message, "MEDIA_ENLACE")
 
@@ -330,7 +359,7 @@ class ConversationOrchestrator:
         agent_text = text
         if message.quoted_text:
             agent_text = (
-                f"Mensaje actual:\n{text}\n\n"
+                f"{ENCABEZADO_CITA}{text}\n\n"
                 f"[Mensaje citado por el cliente; úselo solo como contexto]:\n"
                 f"{message.quoted_text}"
             )
@@ -427,16 +456,28 @@ class ConversationOrchestrator:
         return []
 
     def _handle_group_join(self, message: InboundMessage) -> list[OrchestratorAction]:
-        tenia_publicidad = has_ad_context(message.channel, message.user_id)
-        cancel_scheduled_tasks(message.channel.value, message.user_id)
-        repo = PostgresUserRepo()
-        repo.block_user(message.user_id, reason="Ingreso a grupo", days=12, channel=message.channel)
-        BufferService.get_and_clear_buffer(message.user_id, message.channel)
-
-        # El ingreso se detecta y bloquea aunque la publicidad se hubiera
-        # limpiado o caducado. La bienvenida solo pertenece al flujo de anuncio.
-        if not tenia_publicidad:
+        if clientes_whatsapp_repo.es_recepcion_simple():
             return []
+        modo = clientes_whatsapp_repo.modo_publicidad(message.channel.value)
+        if modo == "desactivada":
+            return []
+        repo = PostgresUserRepo()
+        if modo == "conversacional":
+            with turno_de_salida(message.channel):
+                if not cerrar_publicidad_por_ingreso(message.channel, message.user_id):
+                    return []
+                bloqueado = repo.is_blocked(message.user_id, channel=message.channel)
+            for stage in (1, 2, 3):
+                cancel_ad_reminder_stage(message.channel.value, message.user_id, stage, terminate=False)
+            if bloqueado:
+                return []
+        else:
+            tenia_publicidad = has_ad_context(message.channel, message.user_id)
+            cancel_scheduled_tasks(message.channel.value, message.user_id)
+            repo.block_user(message.user_id, reason="Ingreso a grupo", days=12, channel=message.channel)
+            BufferService.get_and_clear_buffer(message.user_id, message.channel)
+            if not tenia_publicidad:
+                return []
 
         welcome_msgs = mensajes_del_negocio("WELCOME", "W")
         # Bienvenida al grupo: la dispara el evento de ingreso, sin pasar por el
@@ -444,7 +485,8 @@ class ConversationOrchestrator:
         if not welcome_msgs:
             welcome_msgs = ["📲 Gracias por unirse a nuestro grupo del curso teórico!!!\n\nRecuerde:\n\n🎯 Por política de transparencia no cobramos nada antes del curso y pagas en efectivo hasta ese mismo día.\n\n🎯 Traer documento de identidad \n\n🎯 Traer material para tomar notas (Cuaderno y lapicero) \n\nPor favor presentarse unos 10 minutos antes para hacer la matrícula e iniciar de la mejor manera la obtención de su licencia.\n\nBendiciones"]
 
-        set_welcome_context(message.channel, message.user_id)
+        if modo == "clasica":
+            set_welcome_context(message.channel, message.user_id)
 
         seguimiento_service.registrar_uso_codigo(
             message.user_id, message.channel, origen="bienvenida", mensajes=len(welcome_msgs)
@@ -452,7 +494,8 @@ class ConversationOrchestrator:
         return [self._send(message, msg) for msg in welcome_msgs]
 
     def _handle_blocked_text(self, message: InboundMessage):
-        if consume_welcome_context(message.channel, message.user_id):
+        clasica = clientes_whatsapp_repo.modo_publicidad(message.channel.value) == "clasica"
+        if clasica and consume_welcome_context(message.channel, message.user_id):
             if mark_report_once(message.channel, message.user_id, WELCOME_REPORT_CONTEXT):
                 report_msg = mensajes_db.get("WELCOME", {}).get("W", {}).get("reporte", "Respondieron a mensaje de bienvenida al grupo")
                 ReportRepository.create_report(
@@ -464,7 +507,7 @@ class ConversationOrchestrator:
                 )
             return
 
-        if consume_ad_report(message.channel, message.user_id):
+        if clasica and consume_ad_report(message.channel, message.user_id):
             ReportRepository.create_report(
                 nombre=message.user_name,
                 numero=message.user_id,
@@ -495,6 +538,8 @@ class ConversationOrchestrator:
         message: InboundMessage,
         palabra: dict,
         repo: PostgresUserRepo,
+        *,
+        solo_respuesta: bool = False,
     ) -> list[OrchestratorAction]:
         """Dispara el flujo de una palabra clave: mensajes, silencio y recordatorios.
 
@@ -509,13 +554,20 @@ class ConversationOrchestrator:
         if not first_messages:
             return []
 
-        cancel_scheduled_tasks(message.channel.value, message.user_id)
-        repo.block_user(message.user_id, reason=f"Flujo keyword {keyword}", channel=message.channel)
-        KeywordRegistryRepository.register_if_missing(message.user_id, message.user_name, message.channel, keyword)
-        register_keyword_context(message.channel, message.user_id)
-        schedule_keyword_programmed_messages.apply_async(
-            (message.channel.value, message.user_id, palabra["id"])
-        )
+        if not solo_respuesta:
+            cancel_scheduled_tasks(message.channel.value, message.user_id)
+            repo.block_user(
+                message.user_id,
+                reason=f"Flujo keyword {keyword}",
+                hours=palabra.get("pausa_horas") or 0,
+                channel=message.channel,
+                preservar_otras_pausas=True,
+            )
+            KeywordRegistryRepository.register_if_missing(message.user_id, message.user_name, message.channel, keyword)
+            register_keyword_context(message.channel, message.user_id)
+            schedule_keyword_programmed_messages.apply_async(
+                (message.channel.value, message.user_id, palabra["id"])
+            )
         # La palabra clave la detecta el código, no el modelo: se factura con la
         # tarifa por mensaje, no sobre tokens.
         seguimiento_service.registrar_uso_codigo(

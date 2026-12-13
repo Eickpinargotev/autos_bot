@@ -41,7 +41,8 @@ def _activas() -> dict[str, dict[str, Any]]:
 
     try:
         filas = consultar(
-            "SELECT id, palabra FROM palabras_clave WHERE proyecto_id = %s AND activa",
+            "SELECT id, palabra, (to_jsonb(p)->>'pausa_horas')::integer AS pausa_horas "
+            "FROM palabras_clave p WHERE proyecto_id = %s AND activa",
             (proyecto_id,),
         )
     except Exception as e:

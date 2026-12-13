@@ -71,10 +71,14 @@ def _mensajes_validos(mensajes: list[str] | tuple[str, ...]) -> list[str]:
     return salida
 
 
-def listar(proyecto_id: int, incluir_archivados: bool = True) -> list[dict[str, Any]]:
+def bloquear_catalogo(cursor, proyecto_id: int) -> None:
+    """Coordina la carga de fragmentos con la edición de los prompts que los usan."""
+    cursor.execute("SELECT pg_advisory_xact_lock(%s, 0)", (-int(proyecto_id),))
+
+
+def listar(proyecto_id: int, incluir_archivados: bool = True, *, cursor=None) -> list[dict[str, Any]]:
     condicion = "" if incluir_archivados else "AND c.activa AND f.activo"
-    filas = pool.consultar(
-        f"""
+    sql = f"""
         SELECT c.id AS categoria_id, c.codigo AS categoria_codigo,
                c.nombre AS categoria_nombre, c.activa AS categoria_activa,
                f.id, f.codigo, f.activo, f.variante_de_id, f.condicion_variante,
@@ -91,9 +95,13 @@ def listar(proyecto_id: int, incluir_archivados: bool = True) -> list[dict[str, 
         WHERE c.proyecto_id = %s {condicion}
         GROUP BY c.id, f.id, v.id
         ORDER BY c.codigo, f.codigo
-        """,
-        (int(proyecto_id),),
-    )
+        """
+    params = (int(proyecto_id),)
+    if cursor is None:
+        filas = pool.consultar(sql, params)
+    else:
+        cursor.execute(sql, params)
+        filas = cursor.fetchall()
     categorias: dict[int, dict[str, Any]] = {}
     for fila in filas:
         cid = int(fila["categoria_id"])
@@ -289,13 +297,17 @@ def restaurar(proyecto_id: int, fragmento_id: int, version: int, usuario: str) -
     return obtener(proyecto_id, fragmento_id)
 
 
-def referencias_activas(proyecto_id: int, fragment_id: str) -> list[str]:
+def referencias_activas(proyecto_id: int, fragment_id: str, *, cursor=None) -> list[str]:
     referencia = re.compile(r"(?<![A-Za-z0-9_])" + re.escape(fragment_id) + r"(?![A-Za-z0-9_])")
     roles = []
-    for fila in pool.consultar(
-        "SELECT tipo, contenido FROM proyecto_instrucciones WHERE proyecto_id = %s AND activa",
-        (int(proyecto_id),),
-    ):
+    sql = "SELECT tipo, contenido FROM proyecto_instrucciones WHERE proyecto_id = %s AND activa"
+    params = (int(proyecto_id),)
+    if cursor is None:
+        filas = pool.consultar(sql, params)
+    else:
+        cursor.execute(sql, params)
+        filas = cursor.fetchall()
+    for fila in filas:
         if referencia.search(str(fila.get("contenido") or "")):
             roles.append(str(fila["tipo"]).upper())
     return roles
@@ -368,7 +380,7 @@ def reactivar_categoria(proyecto_id: int, categoria_id: int) -> None:
 
 def validar_referencias_prompt(proyecto_id: int, tipo: str, contenido: str, *, cursor=None) -> None:
     agente = str(tipo or "").upper()
-    if agente not in AGENTES:
+    if agente not in AGENTES and not re.fullmatch(r"SUB_[0-9A-F]{12}", agente):
         return
     referencias = list(dict.fromkeys(_FRAG_RE.findall(str(contenido or ""))))
     if not referencias:
@@ -408,8 +420,11 @@ def sembrar_catalogos_faltantes(proyecto_id: int | None = None) -> int:
     if not ruta:
         return 0
     datos = json.loads(ruta.read_text(encoding="utf-8"))
-    proyectos = ([{"id": int(proyecto_id)}] if proyecto_id else
-                 pool.consultar("SELECT id FROM clientes_whatsapp ORDER BY id"))
+    sql = "SELECT id FROM clientes_whatsapp WHERE modo_atencion = 'especialistas'"
+    proyectos = (
+        pool.consultar(sql + " AND id = %s", (int(proyecto_id),)) if proyecto_id is not None
+        else pool.consultar(sql + " ORDER BY id")
+    )
     asignaciones_por_id: dict[str, list[str]] = {}
     for agente, ids in ASIGNACIONES_INICIALES.items():
         for fid in ids:
@@ -471,3 +486,90 @@ def sembrar_catalogos_faltantes(proyecto_id: int | None = None) -> int:
                     (base_id, pid, variante_id),
                 )
     return creados
+
+
+def recuperar_catalogo_dental() -> None:
+    """Archiva la semilla ajena identificable y conserva su historial."""
+    ruta = _ruta_mensajes()
+    if not ruta:
+        return
+    semilla = json.loads(ruta.read_text(encoding="utf-8"))
+    roles_semilla: dict[str, set[str]] = {}
+    for rol, ids in ASIGNACIONES_INICIALES.items():
+        for fid in ids:
+            roles_semilla.setdefault(fid, set()).add(rol)
+    bases_por_variante = {variante: base for base, variante in VARIANTES_INICIALES.items()}
+    ids_semilla = set(bases_por_variante) | set(roles_semilla)
+
+    with pool.conexion(autocommit=False) as conn:
+        with conn, conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor) as cur:
+            cur.execute(
+                "SELECT id FROM clientes_whatsapp WHERE slug = 'clinica-dental' "
+                "AND modo_atencion = 'recepcion_simple'"
+            )
+            proyecto = cur.fetchone()
+            if not proyecto:
+                return
+            pid = proyecto["id"]
+            bloquear_catalogo(cur, pid)
+            # El marcador evita archivar de nuevo un fragmento que el negocio
+            # decida reactivar después de completar la recuperación.
+            cur.execute(
+                "INSERT INTO sistema_config (clave, valor) VALUES (%s, 'completado') "
+                "ON CONFLICT (clave) DO NOTHING",
+                (f"recuperacion_catalogo_dental_v1:{pid}",),
+            )
+            if not cur.rowcount:
+                return
+            cur.execute(
+                """
+                SELECT f.id, c.codigo || '.' || f.codigo AS fid, v.mensajes, v.reporte, v.retomar,
+                       ARRAY(SELECT a.agente FROM agente_fragmento_asignaciones a
+                             WHERE a.fragmento_id = f.id AND a.proyecto_id = f.proyecto_id) AS roles,
+                       f.creado_por = 'sistema' AND v.creado_por = 'sistema' AND v.version = 1
+                       AND NOT EXISTS (
+                           SELECT 1 FROM agente_fragmento_versiones h
+                           WHERE h.fragmento_id = f.id AND h.version > 1
+                       ) AS sin_ediciones
+                FROM agente_fragmentos f
+                JOIN fragmento_categorias c ON c.id = f.categoria_id AND c.proyecto_id = f.proyecto_id
+                JOIN agente_fragmento_versiones v ON v.id = f.version_activa_id
+                WHERE f.proyecto_id = %s AND f.activo
+                FOR UPDATE OF f
+                """,
+                (pid,),
+            )
+            candidatos = cur.fetchall()
+            cur.execute(
+                "SELECT contenido FROM proyecto_instrucciones WHERE proyecto_id = %s AND activa "
+                "AND (tipo IN ('supervisor', 'rag', 'recordatorio') OR LEFT(tipo, 4) = 'sub_')",
+                (pid,),
+            )
+            prompts = [r["contenido"] for r in cur.fetchall()]
+            revisar = []
+            for fila in candidatos:
+                fid = fila["fid"]
+                if fid not in ids_semilla:
+                    continue
+                categoria, codigo = fid.split(".", 1)
+                original = semilla.get(categoria, {}).get(codigo)
+                nombres = (fid, bases_por_variante.get(fid, fid))
+                referencia = re.compile(r"(?<![\w])(?:" + "|".join(map(re.escape, nombres)) + r")(?![\w])")
+                if (
+                    not original or not fila["sin_ediciones"]
+                    or set(fila["roles"]) != roles_semilla.get(fid, set())
+                    or fila["mensajes"] != list(original.get("mensajes") or [])
+                    or fila["reporte"] != str(original.get("reporte") or "").strip()
+                    or fila["retomar"] != str(original.get("retomar") or "").strip()
+                    or any(referencia.search(prompt) for prompt in prompts)
+                ):
+                    revisar.append(fid)
+                    continue
+                # Archivar deshabilita el fragmento y sus asignaciones sin perderlas.
+                cur.execute(
+                    "UPDATE agente_fragmentos SET activo = FALSE, actualizado_en = NOW() "
+                    "WHERE proyecto_id = %s AND id = %s",
+                    (pid, fila["id"]),
+                )
+            if revisar:
+                print("Clínica Dental: fragmentos históricos conservados para revisión: " + ", ".join(sorted(revisar)))

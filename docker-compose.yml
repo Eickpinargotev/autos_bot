@@ -1,9 +1,6 @@
 name: autos
 
-x-bot-environment: &bot-environment
-  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
-  OPENAI_API_KEY: ${OPENAI_API_KEY}
-  OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.4-mini}
+x-modelos-entorno: &modelos-entorno
   OPENAI_MODEL_AUXILIAR: ${OPENAI_MODEL_AUXILIAR:-gpt-5.4-nano}
   OPENAI_REASONING_EFFORT_AUXILIAR: ${OPENAI_REASONING_EFFORT_AUXILIAR:-none}
   OPENAI_MODEL_RAG: ${OPENAI_MODEL_RAG:-}
@@ -12,6 +9,14 @@ x-bot-environment: &bot-environment
   OPENAI_REASONING_EFFORT_RECORDATORIOS: ${OPENAI_REASONING_EFFORT_RECORDATORIOS:-}
   OPENAI_MODEL_SUPERVISOR: ${OPENAI_MODEL_SUPERVISOR:-gpt-6.1-sol}
   OPENAI_REASONING_EFFORT_SUPERVISOR: ${OPENAI_REASONING_EFFORT_SUPERVISOR:-low}
+  OPENAI_MODEL_ESPECIALISTA: ${OPENAI_MODEL_ESPECIALISTA:-gpt-5.4-mini}
+  OPENAI_REASONING_EFFORT: ${OPENAI_REASONING_EFFORT:-none}
+
+x-bot-environment: &bot-environment
+  <<: *modelos-entorno
+  TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN}
+  OPENAI_API_KEY: ${OPENAI_API_KEY}
+  OPENAI_MODEL: ${OPENAI_MODEL:-gpt-5.4-mini}
   EVAL_JUDGE_MODEL: ${EVAL_JUDGE_MODEL:-gpt-4o-mini}
   POSTGRES_URL: postgresql://${POSTGRES_USER:-mi_usuario_db}:${POSTGRES_PASSWORD:-mi_password_seguro}@postgres:5432/${POSTGRES_DB:-mi_base_de_datos}
   REDIS_URL: redis://redis:6379/0
@@ -84,6 +89,7 @@ services:
       dockerfile: Dockerfile
       target: prod
     environment:
+      <<: *modelos-entorno
       POSTGRES_URL: postgresql://${POSTGRES_USER:-mi_usuario_db}:${POSTGRES_PASSWORD:-mi_password_seguro}@postgres:5432/${POSTGRES_DB:-mi_base_de_datos}
       # OBLIGATORIO en producción: sin esto el servicio no arranca.
       SESSION_SECRET: ${SESSION_SECRET}

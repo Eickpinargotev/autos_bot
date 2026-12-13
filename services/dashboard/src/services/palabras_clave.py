@@ -11,6 +11,7 @@ lenguaje natural con comparaciones de texto (ver CLAUDE.md §5): aquí no se
 interpreta nada, se reconoce un disparador que el negocio anuncia tal cual.
 """
 
+from datetime import datetime, timedelta
 from typing import Any
 
 from src.db import pool
@@ -89,10 +90,31 @@ def _palabra_valida(proyecto_id: int, palabra: str, excepto_id: int | None = Non
     return palabra
 
 
-def crear(proyecto_id: int, palabra: str, usuario: str) -> dict[str, Any]:
+def _duracion_pausa(horas: str | int | None, indefinida: bool) -> int | None:
+    if indefinida:
+        return None
+    valor = str(horas).strip()
+    if not valor.isascii() or not valor.isdecimal() or len(valor) > 8:
+        raise ValueError("La pausa debe ser un número entero de al menos 24 horas.")
+    duracion = int(valor)
+    if duracion < 24:
+        raise ValueError("La pausa debe ser de al menos 24 horas.")
+    try:
+        datetime.now() + timedelta(hours=duracion)
+    except OverflowError:
+        raise ValueError("La duración de la pausa excede el rango de fechas admitido.") from None
+    return duracion
+
+
+def crear(
+    proyecto_id: int, palabra: str, usuario: str, *, pausa_horas: str | int = 24,
+    pausa_indefinida: bool = False,
+) -> dict[str, Any]:
     fila = pool.consultar_uno(
-        "INSERT INTO palabras_clave (proyecto_id, palabra, creado_por) VALUES (%s, %s, %s) RETURNING *",
-        (int(proyecto_id), _palabra_valida(proyecto_id, palabra), usuario),
+        "INSERT INTO palabras_clave (proyecto_id, palabra, creado_por, pausa_horas) "
+        "VALUES (%s, %s, %s, %s) RETURNING *",
+        (int(proyecto_id), _palabra_valida(proyecto_id, palabra), usuario,
+         _duracion_pausa(pausa_horas, pausa_indefinida)),
     )
     # Nace con un mensaje vacío: una palabra clave sin nada que enviar no hace
     # nada, y así queda claro qué es lo siguiente que hay que rellenar.
@@ -100,11 +122,18 @@ def crear(proyecto_id: int, palabra: str, usuario: str) -> dict[str, Any]:
     return obtener(proyecto_id, fila["id"])
 
 
-def renombrar(proyecto_id: int, palabra_id: int, palabra: str) -> dict[str, Any] | None:
+def renombrar(
+    proyecto_id: int, palabra_id: int, palabra: str, *,
+    pausa_horas: str | int | None = None, pausa_indefinida: bool = False,
+) -> dict[str, Any] | None:
+    editar_pausa = pausa_horas is not None or pausa_indefinida
+    duracion = _duracion_pausa(pausa_horas, pausa_indefinida) if editar_pausa else None
     return pool.consultar_uno(
-        "UPDATE palabras_clave SET palabra = %s, actualizado_en = NOW() "
+        "UPDATE palabras_clave SET palabra = %s, actualizado_en = NOW(), "
+        "pausa_horas = CASE WHEN %s THEN %s ELSE pausa_horas END "
         "WHERE proyecto_id = %s AND id = %s RETURNING *",
-        (_palabra_valida(proyecto_id, palabra, excepto_id=palabra_id), int(proyecto_id), int(palabra_id)),
+        (_palabra_valida(proyecto_id, palabra, excepto_id=palabra_id), editar_pausa, duracion,
+         int(proyecto_id), int(palabra_id)),
     )
 
 

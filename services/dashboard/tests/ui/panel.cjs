@@ -10,6 +10,7 @@ async function verificar(browser) {
     ['-B', '-m', 'tests.ui.vistas'], {encoding:'utf8', maxBuffer: 4 * 1024 * 1024}));
   data['/static/app.css'] = fs.readFileSync('src/static/app.css', 'utf8');
   data['/static/app.js'] = fs.readFileSync('src/static/app.js', 'utf8');
+  data['/static/costos-historico.js'] = fs.readFileSync('src/static/costos-historico.js', 'utf8');
   const page = await browser.newPage();
   const errors = [];
   page.on('pageerror', error=>errors.push(error.message));
@@ -43,16 +44,45 @@ async function verificar(browser) {
   }
 
   for (const w of [320, 1366]) {
+    await load('negocio', w);
+    await click('[data-abre="dlg-config"]');
+    await click('[data-pestana="cfg-acceso"]');
+    assert.equal(await page.locator('#cfg-acceso [name=nombre]:visible').count(), 3);
+    await load('costos', w);
+    await page.waitForSelector('[data-costos-historico]:visible');
+    await page.selectOption('[data-periodo]', '7');
+    assert.equal(await page.getAttribute('[data-dia]', 'min'), '2026-12-06');
+    await load('instrucciones', w);
+    if (w === 320) {
+      await page.waitForSelector('[data-mapa-controles]:visible');
+      await click('[data-mapa-avance="1"]');
+      await page.waitForSelector('[data-mapa-avance="1"]:disabled');
+      await click('[data-mapa-avance="-1"]');
+    }
+    await click('[data-abre="editar-asesor"]');
+    const editor = page.locator('#editar-asesor');
+    assert(await editor.locator('.pie-editor .primario').evaluate(b=>b.getBoundingClientRect().bottom<=innerHeight));
+    await editor.locator('summary').click();
+    await editor.locator('[data-modelo="modelo-b"]').click();
+    assert(await editor.locator('[data-esfuerzo-agente]').isDisabled());
+    await page.keyboard.press('Escape');
+    await click('[data-descartar]');
+    await page.waitForFunction(()=>!history.state?.editor);
+    assert.equal(await editor.locator('[data-modelo-valor]').inputValue(), 'recomendado');
+    assert(await editor.locator('[data-esfuerzo-agente]').isEnabled());
     await load('palabras_clave', w);
     await click('[data-abre="palabra-1"]');
     await click('[data-pestana="recordatorios-1"]');
     assert(await page.locator('#recordatorios-1').isVisible());
     await click('[data-pestana="ajustes-1"]');
+    await click('#ajustes-1 [data-pausa-indefinida]');
+    assert(await page.locator('#pausa-horas-1').isDisabled());
     await page.fill('#palabra-txt-1','cambio');
     await page.keyboard.press('Escape');
     await click('[data-descartar]');
     await page.waitForSelector('#palabra-1',{state:'hidden'});
     assert.equal(await page.inputValue('#palabra-txt-1'),'transporte');
+    assert(await page.locator('#pausa-horas-1').isEnabled());
     await page.waitForFunction(()=>!history.state?.editor);
     await load('fragmentos',w);
     await click('.desplegar-categoria');

@@ -35,7 +35,9 @@ from src.application.fragment_catalog import (
 from src.application.rag_service import RagAnswer, RagService
 from src.application.unified_agent import (
     RAG_TOKEN,
-    SAFE_CLARIFY_MESSAGE,
+    QUOTA_HANDOFF_SOURCE,
+    SERVICE_UNAVAILABLE_MESSAGE,
+    aclaracion_segura,
     AgentDecision,
     SpecialistAgent,
     SupervisorAgent,
@@ -47,7 +49,8 @@ from src.infrastructure.logging.tool_call_logger import ToolCallLogger
 from src.infrastructure.repositories.conversation_state_repo import ConversationState, ConversationStateRepo
 from src.infrastructure.repositories.postgres_user_repo import PostgresUserRepo
 from src.infrastructure.repositories.report_repository import ReportRepository
-from src.infrastructure.repositories import instrucciones_repository
+from src.infrastructure.repositories import clientes_whatsapp_repo, instrucciones_repository
+from src.application.runtime_context import datos_publicidad, publicidad_ya_atendida
 from src.infrastructure.repositories.unanswered_question_repository import UnansweredQuestionRepository
 
 
@@ -64,12 +67,14 @@ MAX_AREAS_PER_TURN = 2
 class TurnResult:
     replies: list[str] = field(default_factory=list)
     reminder: dict[str, Any] | None = None
+    fragmentos: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
 class _ExpandedTurn:
     replies: list[str] = field(default_factory=list)
     history_messages: list[str] = field(default_factory=list)
+    fragmentos: dict[str, str] = field(default_factory=dict)
     fragment_report: str = ""
     rag_missed: bool = False
     rag_processed: bool = False
@@ -87,9 +92,14 @@ class AgentGraphState(TypedDict, total=False):
     area: str
     tried_areas: list[str]
     internal_note: str
+    agentes: dict[str, str]
+    neutro: bool
+    rag_habilitado: bool
+    perfil_configurado: bool
     turn: _ExpandedTurn
     replies: list[str]
     reminder: dict[str, Any] | None
+    fragmentos: dict[str, str]
 
 
 class AgentPipeline:
@@ -101,7 +111,7 @@ class AgentPipeline:
     )
     RAG_CLARIFY_MESSAGE = "¿Con qué parte necesita ayuda ahora?"
     LOOP_REPORT = (
-        "Anti-bucle: el agente iba a repetir la misma respuesta que ya envió; "
+        "Anti-bucle: el agente iba a enviar por tercera vez el mismo mensaje; "
         "se deriva para atención manual."
     )
 
@@ -119,6 +129,10 @@ class AgentPipeline:
         user_name: str = "Desconocido",
     ) -> TurnResult:
         channel_value = channel.value if isinstance(channel, Channel) else channel
+        neutro = clientes_whatsapp_repo.es_recepcion_simple()
+        agentes = instrucciones_repository.subagentes_activos()
+        rag = instrucciones_repository.rag_habilitado() if agentes is not None else not neutro
+
         result = self.graph.invoke({
             "channel": channel_value,
             "user_id": user_id,
@@ -126,10 +140,15 @@ class AgentPipeline:
             "text": text,
             "tried_areas": [],
             "internal_note": "",
+            "agentes": ({} if neutro else {area: area for area in SPECIALIST_AREAS}) if agentes is None else agentes,
+            "perfil_configurado": agentes is not None or neutro,
+            "neutro": neutro,
+            "rag_habilitado": rag,
         })
         return TurnResult(
             replies=result.get("replies", []),
             reminder=result.get("reminder"),
+            fragmentos=result.get("fragmentos", {}),
         )
 
     # ------------------------------------------------------------------
@@ -179,7 +198,7 @@ class AgentPipeline:
 
     def _entry_route(self, state: AgentGraphState) -> str:
         active = state["stored"].active_agent
-        if active in SPECIALIST_AREAS:
+        if active in state.get("agentes", SPECIALIST_AREAS):
             return "specialist"
         return "supervisor"
 
@@ -211,12 +230,18 @@ class AgentPipeline:
         if user_name != "Desconocido":
             stored.user_name = user_name
         update: AgentGraphState = {"stored": stored}
-        if stored.active_agent in SPECIALIST_AREAS:
+        if stored.active_agent in state.get("agentes", SPECIALIST_AREAS):
             update["area"] = stored.active_agent
         return update
 
     def _supervisor(self, state: AgentGraphState) -> AgentGraphState:
-        decision = self.supervisor.decide(
+        agente = self.supervisor
+        if state.get("perfil_configurado"):
+            agente = agente.en_proyecto(
+                state["agentes"], rag=state["rag_habilitado"],
+                neutro=state["neutro"], publicidad=not state["neutro"],
+            )
+        decision = agente.decide(
             state["text"],
             state["stored"],
             client_id=state["user_id"],
@@ -227,11 +252,12 @@ class AgentPipeline:
         # Anti ping-pong: no re-enrutar a un área que ya intentó este turno,
         # ni encadenar más de MAX_AREAS_PER_TURN especialistas por turno.
         if decision.action == "route" and (
-            decision.target in tried or len(tried) >= MAX_AREAS_PER_TURN
+            decision.target not in state.get("agentes", SPECIALIST_AREAS)
+            or decision.target in tried or len(tried) >= MAX_AREAS_PER_TURN
         ):
             decision = AgentDecision(
                 action="reply",
-                messages=[SAFE_CLARIFY_MESSAGE],
+                messages=[aclaracion_segura(state["neutro"])],
                 pending="Qué servicio necesita el cliente",
                 source="guardrail_reroute",
             )
@@ -243,7 +269,17 @@ class AgentPipeline:
 
     def _specialist(self, state: AgentGraphState) -> AgentGraphState:
         area = state["area"]
-        decision = self.specialists[area].decide(
+        agente = self.specialists.get(area)
+        if agente is None:
+            agente = SpecialistAgent(area)
+        if state.get("perfil_configurado"):
+            historico = not state["neutro"] and area in SPECIALIST_AREAS
+            destinos = {codigo: nombre for codigo, nombre in state["agentes"].items() if codigo != area}
+            agente = agente.en_proyecto(
+                destinos if historico else {}, rag=state["rag_habilitado"],
+                neutro=not historico, publicidad=historico, devolver=True, recepcion_simple=state["neutro"],
+            )
+        decision = agente.decide(
             state["text"],
             state["stored"],
             client_id=state["user_id"],
@@ -259,7 +295,10 @@ class AgentPipeline:
         if decision.action == "defer":
             # Destino directo solo si es un área nueva y no se agotó el tope
             # por turno; si no, el defer cae al supervisor (sin destino).
-            if decision.target and (decision.target in tried or len(tried) >= MAX_AREAS_PER_TURN):
+            if decision.target and (
+                decision.target not in state.get("agentes", SPECIALIST_AREAS)
+                or decision.target in tried or len(tried) >= MAX_AREAS_PER_TURN
+            ):
                 decision.target = ""
             if decision.target:
                 update["area"] = decision.target
@@ -284,12 +323,10 @@ class AgentPipeline:
             state["user_id"],
             state["channel"],
             allowed,
-            current_message=state["text"],
+            current_message=state["text"], rag_habilitado=state.get("rag_habilitado", True),
         )
 
-        # Anti-bucle determinista: si el turno reproduce exactamente lo que el
-        # bot ya dijo en un turno reciente, no lo repetimos una tercera vez;
-        # lo atiende una persona.
+        # El primer reenvío es válido. La tercera vez se deriva a una persona.
         if (
             decision.action == "reply" and not turn.rag_mismatch
             and self._is_repeating(turn.history_messages, state["stored"])
@@ -309,6 +346,7 @@ class AgentPipeline:
         channel_value: str,
         allowed: set[str],
         current_message: str = "",
+        rag_habilitado: bool = True,
     ) -> _ExpandedTurn:
         turn = _ExpandedTurn()
         for message in decision.messages:
@@ -317,6 +355,12 @@ class AgentPipeline:
                 # más pasos del proceso mientras su duda sigue abierta.
                 break
             if RAG_TOKEN in message:
+                if not rag_habilitado:
+                    aclaracion = "Por ahora no tengo esa información confirmada."
+                    turn.replies.append(aclaracion)
+                    turn.history_messages.append(aclaracion)
+                    turn.rag_missed = True
+                    continue
                 if turn.rag_processed:
                     continue
                 turn.rag_processed = True
@@ -327,57 +371,14 @@ class AgentPipeline:
                 continue
             self._expand_fragments(message, user_id, channel_value, turn, allowed)
         self._dedupe_turn(turn)
-        self._reassemble_transcribed_fragment(turn, allowed, user_id, channel_value)
         return turn
-
-    @staticmethod
-    def _normalized_text(parts: list[str]) -> str:
-        return " ".join(" ".join(parts).split()).strip().lower()
-
-    def _reassemble_transcribed_fragment(
-        self,
-        turn: _ExpandedTurn,
-        allowed: set[str],
-        user_id: str,
-        channel_value: str,
-    ):
-        """Repara la transcripción de un fragmento (guardrail determinista).
-
-        Si el modelo escribió el CONTENIDO de un fragmento de su catálogo como
-        texto propio (a veces partido en varios mensajes) en vez de usar la
-        etiqueta, el turno completo coincide con el texto literal del
-        fragmento. Se reemplaza por el fragmento real: se recupera la variante
-        por keyword, el metadato `reporte` y la etiqueta compacta en el
-        historial.
-        """
-        if not turn.replies or turn.rag_missed:
-            return
-        if any(h.startswith("[[frag:") for h in turn.history_messages):
-            return  # Ya hubo expansión legítima este turno.
-        current = self._normalized_text(turn.replies)
-        if not current:
-            return
-        for base_id in allowed:
-            base = get_fragment(base_id)
-            if not base or not base.messages:
-                continue
-            if self._normalized_text(base.messages) != current:
-                continue
-            fragment_id = resolve_variant(base_id, user_id, channel_value)
-            fragment = get_fragment(fragment_id) or base
-            turn.replies = list(fragment.messages)
-            turn.history_messages = [f"[[frag:{fragment_id}]]"]
-            if fragment.report:
-                turn.fragment_report = fragment.report
-            return
 
     @staticmethod
     def _dedupe_turn(turn: _ExpandedTurn):
         """Elimina mensajes idénticos dentro del MISMO turno.
 
-        Un duplicado exacto dentro de un turno siempre es un defecto (p. ej. el
-        modelo transcribió un fragmento y además envió su etiqueta); nunca es
-        contenido legítimo, así que se poda de forma determinista.
+        Dos partes del turno pueden terminar con el mismo texto. Se conserva
+        la primera para que el cliente no la reciba dos veces.
         """
         seen: set[str] = set()
         replies: list[str] = []
@@ -422,6 +423,8 @@ class AgentPipeline:
                 fragment = get_fragment(fragment_id)
                 if fragment and fragment.messages:
                     turn.replies.extend(fragment.messages)
+                    for parte in fragment.messages:
+                        turn.fragmentos.setdefault(parte, fragment_id)
                     turn.history_messages.append(f"[[frag:{fragment_id}]]")
                     if fragment.report:
                         turn.fragment_report = fragment.report
@@ -488,6 +491,10 @@ class AgentPipeline:
     ):
         consultas = normalizar_consultas(search_queries)
         extra = {"search_queries": consultas} if consultas else {}
+        if clientes_whatsapp_repo.modo_publicidad(channel_value) == "conversacional":
+            datos = datos_publicidad(channel_value, user_id)
+            if datos:
+                extra["publicidad"] = datos
         call = lambda: self.rag.answer_question(
             question,
             context=f"{AGENT_FLOW}",
@@ -546,17 +553,20 @@ class AgentPipeline:
 
     @staticmethod
     def _is_repeating(history_messages: list[str], stored: ConversationState) -> bool:
-        if not history_messages:
-            return False
-        current = "\n".join(m.strip().lower() for m in history_messages if m.strip())
+        current = tuple(m.strip().lower() for m in history_messages if m.strip())
         if not current:
             return False
-        for entry in stored.conversation_history[-2:]:
-            bot_messages = entry.get("bot") or []
-            previous = "\n".join(str(m).strip().lower() for m in bot_messages if str(m).strip())
-            if previous and previous == current:
-                return True
-        return False
+        previous = [
+            tuple(str(m).strip().lower() for m in entry.get("bot", []) or [] if str(m).strip())
+            for entry in stored.conversation_history[-settings.AGENT_HISTORY_LIMIT:]
+        ]
+        # El código identifica el fragmento aunque cambie la frase introductoria
+        # o haya otras consultas entre un envío y el siguiente.
+        fragments = {part for part in current if FRAG_TOKEN_RE.fullmatch(part)}
+        if any(sum(code in turn for turn in previous) >= 2 for code in fragments):
+            return True
+        # Para texto libre, solo cuentan respuestas recientes idénticas y completas.
+        return previous[-2:].count(current) >= 2
 
     # ------------------------------------------------------------------
     # Nodos de acción
@@ -592,7 +602,7 @@ class AgentPipeline:
             ),
             # Routing pegajoso: el especialista que respondió se queda con la
             # conversación; una respuesta del supervisor no fija especialista.
-            active_agent=decider if decider in SPECIALIST_AREAS else "",
+            active_agent=decider if decider in state.get("agentes", SPECIALIST_AREAS) else "",
         )
         ConversationStateRepo.set(state["channel"], state["user_id"], new_state)
 
@@ -603,14 +613,20 @@ class AgentPipeline:
         if pending and not turn.rag_missed and config_recordatorios.get("habilitado", True):
             minutos = max(1, min(int(config_recordatorios.get("intervalo_minutos") or 60), 20160))
             reminder = {"level": 1, "seconds": minutos * 60}
-        return {"replies": turn.replies, "reminder": reminder}
+        return {"replies": turn.replies, "reminder": reminder, "fragmentos": turn.fragmentos}
 
     def _handoff(self, state: AgentGraphState) -> AgentGraphState:
         decision = state["decision"]
         turn = state["turn"]
         replies = turn.replies or [self.HANDOFF_DEFAULT_MESSAGE]
         reason = decision.report or f"El agente derivó a un asesor: {state['text'][:240]}"
-        self._create_report_and_block(state["channel"], state["user_id"], state.get("user_name") or "", state["stored"], reason)
+        confirmar = decision.source == QUOTA_HANDOFF_SOURCE
+        creado, error = self._create_report_and_block(
+            state["channel"], state["user_id"], state.get("user_name") or "", state["stored"], reason,
+            confirmar=confirmar,
+        )
+        if confirmar and not creado:
+            return {"replies": [SERVICE_UNAVAILABLE_MESSAGE] if error else []}
         return {"replies": replies}
 
     def _close(self, state: AgentGraphState) -> AgentGraphState:
@@ -621,6 +637,12 @@ class AgentPipeline:
 
     def _city_invitation(self, state: AgentGraphState) -> AgentGraphState:
         from src.application.publicidad_service import PublicidadService
+
+        modo = clientes_whatsapp_repo.modo_publicidad(state["channel"])
+        if modo == "desactivada" or (
+            modo == "conversacional" and publicidad_ya_atendida(state["channel"], state["user_id"])
+        ):
+            return {"replies": [aclaracion_segura(state["neutro"])]}
 
         city_text = state["decision"].city or state["text"]
         user_name = state.get("user_name") or "Desconocido"
@@ -654,17 +676,24 @@ class AgentPipeline:
         user_name: str,
         stored: ConversationState,
         reason: str,
+        *,
+        confirmar: bool = False,
     ):
         channel = Channel(channel_value)
-        ReportRepository.create_report(
-            nombre=(user_name if user_name and user_name != "Desconocido" else stored.user_name),
-            numero=user_id,
-            problema=f"[{channel.value}] {reason}",
-            link_whatsapp=f"https://wa.me/{user_id}",
-            canal=channel.value,
-        )
+        pausa = {"pause_reason": reason, "pause_hours": 12 * 24} if confirmar else {}
         with audit.scope(reason_code="agent_handoff"):
-            PostgresUserRepo().block_user(user_id, reason=reason, days=12, channel=channel)
+            resultado = ReportRepository.create_report(
+                nombre=(user_name if user_name and user_name != "Desconocido" else stored.user_name),
+                numero=user_id,
+                problema=f"[{channel.value}] {reason}",
+                link_whatsapp=f"https://wa.me/{user_id}",
+                canal=channel.value,
+                **pausa,
+            )
+            if confirmar and not resultado[0]:
+                return resultado
+            if not confirmar:
+                PostgresUserRepo().block_user(user_id, reason=reason, days=12, channel=channel)
 
         from src.application import seguimiento_service
 
@@ -673,6 +702,7 @@ class AgentPipeline:
         from src.application.runtime_context import clear_user_runtime_context
 
         clear_user_runtime_context(channel, user_id, cancel_scheduled=False, clear_reports=False)
+        return resultado
 
     @staticmethod
     def _append_history(

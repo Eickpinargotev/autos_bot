@@ -186,8 +186,30 @@ class EditableAgentPlaybookTests(unittest.TestCase):
 
         self.assertIn("REGLAS DE LOS MENSAJES", prompt)
         self.assertIn("Use un tono muy breve.", prompt)
-        self.assertIn("TU CATÁLOGO DE FRAGMENTOS", prompt)
+        self.assertNotIn("TU CATÁLOGO DE FRAGMENTOS", prompt)
         self.assertNotIn("COORDINADOR / RECEPCIÓN", prompt)
+
+
+    def test_los_agentes_reciben_codigos_sin_leer_el_texto_del_catalogo(self):
+        from src.application.unified_agent import SpecialistAgent, SupervisorAgent
+
+        modelos = (SupervisorAgent(), SpecialistAgent("CLASES"),
+                   SupervisorAgent().en_proyecto({}, rag=False, neutro=True, publicidad=False),
+                   SpecialistAgent("SUB_1234567890AB").en_proyecto({}, rag=False, neutro=True, publicidad=False))
+        with (
+            patch("src.application.unified_agent.instrucciones_repository.activas",
+                  return_value="Para la ubicación, envía INFO.DIR."),
+            patch("src.infrastructure.repositories.fragmentos_repository.disponibles", return_value=["INFO.DIR"]),
+            patch("src.infrastructure.repositories.fragmentos_repository.obtener") as leer_texto,
+        ):
+            for agente in modelos:
+                prompt = agente._prompt()
+                herramientas = agente._herramientas()
+                enviar = next(t["function"] for t in herramientas if t["function"]["name"] == "enviar_fragmento")
+                self.assertEqual(enviar["parameters"]["properties"]["nombre"]["enum"], ["INFO.DIR"])
+                self.assertIn("Para la ubicación, envía INFO.DIR.", prompt)
+                self.assertNotIn("### [[frag:", prompt)
+        leer_texto.assert_not_called()
 
 
 if __name__ == "__main__":

@@ -84,7 +84,7 @@ def usuario_de_sesion(token: str) -> dict[str, Any] | None:
                to_jsonb(c) AS proyecto
         FROM dashboard_sesiones s
         JOIN dashboard_usuarios u ON u.id = s.usuario_id
-        LEFT JOIN clientes_whatsapp c ON c.usuario_id = u.id
+        LEFT JOIN clientes_whatsapp c ON c.id = u.proyecto_id
         WHERE s.token = %s AND s.expira_en > NOW() AND u.activo
         """,
         (token,),
@@ -111,7 +111,7 @@ def usuario_de_sesion(token: str) -> dict[str, Any] | None:
     objetivo = pool.consultar_uno(
         "SELECT u.id, u.usuario, u.rol, u.activo, u.debe_cambiar_password, "
         "to_jsonb(c) AS proyecto FROM dashboard_usuarios u "
-        "LEFT JOIN clientes_whatsapp c ON c.usuario_id = u.id "
+        "LEFT JOIN clientes_whatsapp c ON c.id = u.proyecto_id "
         "WHERE u.id = %s AND u.activo",
         (sesion["suplantando_a"],),
     )

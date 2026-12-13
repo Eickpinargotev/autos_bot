@@ -12,7 +12,7 @@
   <table role="table">
     <thead role="rowgroup">
       <tr role="row">
-        <th scope="col" role="columnheader">Proyecto</th><th scope="col" role="columnheader">Número</th><th scope="col" role="columnheader">Usuario asignado</th>
+        <th scope="col" role="columnheader">Proyecto</th><th scope="col" role="columnheader">Número</th><th scope="col" role="columnheader">Cuentas de acceso</th>
         <th scope="col" role="columnheader">Estado</th><th scope="col" role="columnheader">Último evento</th>
       </tr>
     </thead>
@@ -24,9 +24,8 @@
           <div style="font-size:11px;color:var(--suave)">{{ n.slug }}</div>
         </td>
         <td role="cell" data-etiqueta="Número">{{ n.numero or '—' }}</td>
-        <td role="cell" data-etiqueta="Usuario">
-          {% if n.cuenta %}{{ n.cuenta }}
-          {% else %}<span style="color:var(--tenue)">sin usuario</span>{% endif %}
+        <td role="cell" data-etiqueta="Cuentas de acceso">
+          {{ n.cuentas }}
         </td>
         <td role="cell" data-etiqueta="Estado"><span class="estado {{ 'si' if n.activo else 'no' }}">{{ 'Activo' if n.activo else 'Inactivo' }}</span></td>
         <td role="cell" data-etiqueta="Última actividad">

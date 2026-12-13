@@ -72,7 +72,7 @@ def ambito_para(usuario: dict[str, Any]) -> str:
     if usuario.get("rol") == security.ROL_ADMIN:
         return "admin"
     fila = pool.consultar_uno(
-        "SELECT id FROM clientes_whatsapp WHERE usuario_id = %s",
+        "SELECT proyecto_id AS id FROM dashboard_usuarios WHERE id = %s AND proyecto_id IS NOT NULL",
         (usuario["id"],),
     )
     return f"p{fila['id']}" if fila else "sin-proyecto"

@@ -16,11 +16,25 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from src.domain.entities import Channel, MessageType
-from src.infrastructure.repositories.postgres_conn import consultar, ejecutar
+from src.infrastructure.repositories.postgres_conn import consultar, consultar_uno, ejecutar
 from src.application.project_context import proyecto_actual
 
 
 class ConversationLogRepository:
+    @staticmethod
+    def ultimo_envio(client_id: str, canal: Channel | str) -> float:
+        fila = consultar_uno(
+            """
+            SELECT EXTRACT(EPOCH FROM created_at) AS instante
+            FROM conversation_messages
+            WHERE proyecto_id = %s AND client_id = %s AND canal = %s
+              AND direction = 'outbound' AND created_at > NOW() - INTERVAL '30 minutes'
+            ORDER BY created_at DESC LIMIT 1
+            """,
+            (proyecto_actual(), client_id, ConversationLogRepository._channel_value(canal)),
+        )
+        return float((fila or {}).get("instante") or 0)
+
     @staticmethod
     def log_inbound(
         *,

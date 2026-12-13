@@ -28,11 +28,12 @@ def test_el_lateral_no_repite_lo_del_menu_de_la_cuenta():
     assert "/admin/configuracion" not in urls
     assert "/password" not in urls and "/cuenta" not in urls
     # …y lo del día a día sí sigue ahí.
-    assert {"/admin/negocios", "/admin/incidencias", "/admin/costos"} <= urls
+    assert {"/admin/negocios", "/admin/incidencias"} <= urls
+    assert "/admin/costos" not in urls
 
 
 def test_una_pagina_oculta_no_se_dibuja_en_el_lateral(sesion_admin):
-    cuerpo = sesion_admin.get("/admin/costos").text
+    cuerpo = sesion_admin.get("/admin/negocios/1/costos").text
     assert 'href="/admin/logs"' not in cuerpo
     assert 'href="/admin/bloqueos"' not in cuerpo
 
@@ -66,10 +67,10 @@ def test_el_perfil_del_proyecto_se_lee_desde_su_listado(sesion_admin):
 
 def test_la_marca_del_lateral_es_la_plataforma(sesion_admin):
     """Decía «Escuela de manejo» —el nombre de UN proyecto— en el panel de todos."""
-    cuerpo = sesion_admin.get("/admin/costos").text
+    cuerpo = sesion_admin.get("/admin/negocios/1/costos").text
 
     assert "Base de Control" in cuerpo
-    assert "Escuela de manejo" not in cuerpo
+    assert 'href="/admin/costos"' not in cuerpo
 
 
 def test_el_lateral_de_un_proyecto_dice_en_cual_estas(sesion_cliente):
@@ -99,7 +100,7 @@ def test_mi_cuenta_dejo_de_ser_una_pagina(sesion_admin):
 
 def test_la_ventana_de_mi_cuenta_viaja_en_todas_las_paginas(sesion_admin):
     """Se declara en el armazón: se abre desde donde estés, sin recargar nada."""
-    cuerpo = sesion_admin.get("/admin/costos").text
+    cuerpo = sesion_admin.get("/admin/negocios/1/costos").text
 
     assert 'id="dlg-mi-cuenta"' in cuerpo
     assert 'data-abre="dlg-mi-cuenta"' in cuerpo
@@ -126,24 +127,21 @@ def test_el_cambio_de_contrasena_sigue_funcionando_desde_mi_cuenta(sesion_admin)
 
 # --- El usuario del proyecto se administra desde su perfil --------------------
 
-def test_la_cuenta_del_cliente_se_crea_desde_su_perfil(sesion_admin):
-    """Antes eran tres pantallas para una sola idea: «este proyecto necesita entrar»."""
-    negocio = clientes_whatsapp.crear("Escuela de manejo")
-
-    respuesta = sesion_admin.post(
-        f"/admin/negocios/{negocio['id']}/cuenta/crear",
-        data={"nombre": "escuela-de-manejo", "csrf": token_csrf(sesion_admin)},
-        follow_redirects=False,
-    )
-
-    assert respuesta.status_code == 303
-    # La contraseña provisional viaja en la redirección para mostrarse UNA vez.
-    assert "nueva_password=" in respuesta.headers["location"]
-    creada = usuarios.buscar_por_usuario("escuela-de-manejo")
-    assert creada["rol"] == "cliente"
-    assert creada["debe_cambiar_password"] is True
-    # Y queda vinculada sola: sin eso no habría a quién suplantar.
-    assert clientes_whatsapp.obtener(negocio["id"])["usuario_id"] == creada["id"]
+def test_las_cuentas_se_crean_desde_el_perfil_del_proyecto(sesion_admin):
+    negocio = clientes_whatsapp.crear("Escuela de manejo", modo_atencion="especialistas")
+    ruta = f"/admin/negocios/{negocio['id']}/cuenta/crear"
+    csrf = token_csrf(sesion_admin)
+    cuentas = ("recepcion-escuela", "reportes-escuela")
+    for nombre in cuentas:
+        respuesta = sesion_admin.post(ruta, data={"nombre": nombre, "csrf": csrf}, follow_redirects=False)
+        assert respuesta.status_code == 200
+        assert respuesta.headers["cache-control"] == "no-store"
+        assert "Contraseña provisional" in respuesta.text
+        creada = usuarios.buscar_por_usuario(nombre)
+        assert creada["rol"] == "cliente"
+        assert creada["debe_cambiar_password"] is True
+        assert creada["proyecto_id"] == negocio["id"]
+    assert {fila["usuario"] for fila in usuarios.cuentas_del_proyecto(negocio["id"])} == set(cuentas)
 
 
 def test_no_se_crea_una_cuenta_con_un_usuario_que_ya_existe(sesion_admin):
@@ -157,7 +155,7 @@ def test_no_se_crea_una_cuenta_con_un_usuario_que_ya_existe(sesion_admin):
     )
 
     assert "error=" in respuesta.headers["location"]
-    assert clientes_whatsapp.obtener(negocio["id"])["usuario_id"] is None
+    assert usuarios.cuentas_del_proyecto(negocio["id"]) == []
 
 
 def test_el_usuario_del_proyecto_se_puede_renombrar(sesion_admin):

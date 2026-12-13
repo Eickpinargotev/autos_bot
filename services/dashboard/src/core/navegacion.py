@@ -11,8 +11,7 @@ Tres cosas distintas que antes se llamaban todas «cliente»:
 * **Base de Control** es la PLATAFORMA. Es la marca del panel y no cambia.
 * Un **proyecto** es cada uno de nuestros clientes (hoy «Escuela de Manejo»):
   su número de WhatsApp, su bot y su conocimiento. Un proyecto tiene
-  **un único usuario asignado** — no varios: quien lo administra es una persona,
-  con su nombre, y esa cuenta es su llave.
+  **cuentas de acceso individuales** para las personas que lo administran.
 * Un **cliente** es la persona que le escribe al bot. Solo aparece dentro del
   panel de un proyecto.
 
@@ -60,12 +59,6 @@ SECCIONES_ADMIN: list[dict[str, Any]] = [
             # Conversaciones y bloqueos solo existen dentro de una sesión de
             # proyecto; soporte entra mediante la suplantación auditada.
             {"etiqueta": "Incidencias", "url": "/admin/incidencias", "icono": "alerta"},
-        ],
-    },
-    {
-        "titulo": "Finanzas",
-        "paginas": [
-            {"etiqueta": "Consumo real", "url": "/admin/costos", "icono": "panel"},
         ],
     },
     # La sección «Sistema» (cuentas, ajustes, mi cuenta) NO va aquí: vive en el
@@ -117,7 +110,7 @@ SECCIONES_NEGOCIO: list[dict[str, Any]] = [
     {
         "titulo": "Agente IA",
         "paginas": [
-            {"etiqueta": "Prompts", "url": "/agente/instrucciones", "icono": "ajustes"},
+            {"etiqueta": "Agentes", "url": "/agente/instrucciones", "icono": "ajustes"},
             {"etiqueta": "Fragmentos", "url": "/agente/fragmentos", "icono": "piezas"},
             {"etiqueta": "Conocimiento", "url": "/conocimiento", "icono": "libro"},
         ],
