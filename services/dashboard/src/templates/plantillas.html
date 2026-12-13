@@ -14,31 +14,23 @@
    Drive se pudo abrir de verdad al guardarlo. #}
 
 {% block contenido %}
-<div class="titulo-con-acciones">
-  <div>
-    <h1>Mensajes</h1>
-    <p class="sub" style="margin-bottom:0">
-      Cada uno tiene una <strong>clave</strong> con la que se elige al enviarlo, y
-      puede estar formado por varios mensajes que salen uno tras otro. Los adjuntos
-      se comprueban al guardar, no al enviar: un enlace roto se descubre aquí y no
-      cuando el cliente ya recibió media cadena.
-    </p>
-  </div>
+<header class="titulo-con-acciones">
+  <h1>Mensajes</h1>
   <div class="acciones-cabecera">
-    <button class="boton mini" type="button" data-abre="configuracion-tiempos">Configuración</button>
-    <a class="boton mini" href="/mensajes/descargar">Descargar</a>
-    <button class="boton mini" type="button" data-abre="cargar-mensajes">Cargar archivo</button>
-    {# Revisar TODO de una vez: el permiso de un archivo de Drive puede cambiar
-       sin que nadie toque el panel, y comprobarlo mensaje por mensaje son
-       decenas de clics. Tarda unos segundos porque va a buscar cada archivo. #}
-    <form method="post" action="/mensajes/revisar">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="boton mini">Revisar adjuntos</button>
-    </form>
-    <button class="boton primario mini" data-abre="nuevo-mensaje">Nuevo mensaje</button>
+    <button type="button" data-abre="configuracion-tiempos">Configuración</button>
+    <details class="opciones">
+      <summary class="boton" aria-label="Más opciones">{{ iconos.icono("mas") }}</summary>
+      <div class="opciones-lista">
+        <button type="button" data-abre="cargar-mensajes">Importar</button>
+        <a class="boton" href="/mensajes/descargar">Descargar</a>
+        <form method="post" action="/mensajes/revisar"><input type="hidden" name="csrf" value="{{ csrf }}">
+          <button>Revisar adjuntos</button>
+        </form>
+      </div>
+    </details>
+    <button type="button" class="primario" data-abre="nuevo-mensaje">Nuevo mensaje</button>
   </div>
-</div>
-
+</header>
 {% include "_configuracion_mensajes.html" %}
 
 <dialog class="flotante" id="cargar-mensajes">
@@ -52,11 +44,7 @@
       <label for="archivo-mensajes">Archivo HTML o CSV</label>
       <input id="archivo-mensajes" name="archivo" type="file" accept=".html,.htm,.csv,text/html,text/csv"
              required style="width:100%">
-      <p class="sub" style="margin:10px 0 0">
-        Acepta el HTML descargado de Google Sheets y el CSV generado por
-        “Descargar”. Las claves incluidas se crean o actualizan; las demás no se
-        borran. La columna de Facebook se ignora por completo.
-      </p>
+
       <div class="linea" style="justify-content:flex-end;margin-top:16px">
         <button class="mini" type="button" data-cierra>Cancelar</button>
         <button class="primario">Cargar y actualizar</button>
@@ -65,9 +53,16 @@
   </div>
 </dialog>
 
-<div class="msgs">
+<form class="filtros" data-busca-catalogo>
+  <label class="solo-lector" for="buscar-catalogo">Buscar mensaje</label>
+  <input id="buscar-catalogo" type="search" placeholder="Buscar mensaje">
+  <label class="solo-lector" for="estado-catalogo">Estado</label><select id="estado-catalogo"><option value="">Todos</option><option value="listo">Listos</option><option value="revision">Por revisar</option></select>
+  <button type="button" data-limpiar-catalogo>Limpiar</button>
+</form>
+<p class="vacio" data-catalogo-vacio hidden>Sin resultados</p>
+<div class="msgs" data-resultados>
   {% for p in plantillas %}
-  <article class="msg {{ 'listo' if not p.problemas else 'roto' }}" data-abre="msg-{{ p.id }}"
+  <article data-catalogo-item="{{ 'revision' if p.problemas else 'listo' }}" class="msg {{ 'listo' if not p.problemas else 'roto' }}" data-abre="msg-{{ p.id }}"
            data-carga="/mensajes/{{ p.id }}/detalle" data-carga-en="msg-{{ p.id }}-contenido"
            role="button" tabindex="0" aria-label="Abrir {{ p.clave }}">
     <span class="clave">{{ p.clave }}</span>
@@ -86,7 +81,7 @@
 {# El armazón de cada ventana pesa muy poco. Su formulario y los editores de
    todas sus partes se solicitan solo cuando se abre esa plantilla. #}
 {% for p in plantillas %}
-<dialog class="flotante" id="msg-{{ p.id }}"
+<dialog class="flotante editor-panel" id="msg-{{ p.id }}"
         data-carga-inicial="/mensajes/{{ p.id }}/detalle{{ '?parte=' ~ parte_abierta if abierto == p.id and parte_abierta else '' }}"
         data-carga-en="msg-{{ p.id }}-contenido"
         {{ 'data-abrir-al-cargar' if abierto == p.id }}>
@@ -94,170 +89,7 @@
 </dialog>
 {% endfor %}
 
-{# Implementación anterior conservada temporalmente como referencia de marcado.
-   No se renderiza: el contenido equivalente vive en _mensaje_detalle.html. #}
-{% if false %}
-{# --- Nivel 2: la ventana de un mensaje ------------------------------------ #}
-{% for p in plantillas %}
-<dialog class="flotante" id="msg-{{ p.id }}" {{ 'data-abrir-al-cargar' if abierto == p.id }}>
-  <div class="cabecera">
-    <h2>{{ p.clave }}</h2>
-    <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
-  </div>
-  <div class="cuerpo">
-    <form method="post" action="/mensajes/{{ p.id }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label for="clave-{{ p.id }}">Clave</label>
-      <div class="linea">
-        <input id="clave-{{ p.id }}" name="clave" value="{{ p.clave }}" required style="flex:1">
-        <button class="mini">Guardar</button>
-      </div>
-      <p class="sub" style="margin:6px 0 0">No puede repetirse: es lo que identifica el mensaje.</p>
-    </form>
 
-    <hr class="separador">
-
-    <h3 style="margin-top:0">Mensajes que salen, en orden</h3>
-    {% if p.problemas %}
-    <ul class="lista-problemas">
-      {% for problema in p.problemas %}<li>{{ problema }}</li>{% endfor %}
-    </ul>
-    {% endif %}
-
-    {# Cada mensaje es un botoncito con su papelera al lado. Se ve de un golpe
-       cuántos hay y cuál falla, que era imposible con todos desplegados. #}
-    <div class="piezas">
-      {% for parte in p.partes %}
-      <span class="pieza {{ 'listo' if not parte.problema else 'roto' }}">
-        <button type="button" class="pieza-abrir" data-abre="parte-{{ p.id }}-{{ parte.orden }}">
-          Mensaje {{ parte.orden }}
-          {% if parte.media_ref %}<span class="pieza-clip" title="Lleva adjunto">◉</span>{% endif %}
-        </button>
-        <button type="button" class="pieza-quitar" data-abre="quitar-{{ parte.id }}"
-                title="Eliminar el mensaje {{ parte.orden }}"
-                aria-label="Eliminar el mensaje {{ parte.orden }}">×</button>
-      </span>
-      {% else %}
-      <p class="sub" style="margin:0">Todavía no tiene ningún mensaje.</p>
-      {% endfor %}
-    </div>
-
-    <div class="linea" style="margin-top:16px">
-      <form method="post" action="/mensajes/{{ p.id }}/parte">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="boton mini">Añadir mensaje</button>
-      </form>
-      <form method="post" action="/mensajes/{{ p.id }}/revisar">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="mini">Volver a comprobar los adjuntos</button>
-      </form>
-      <span style="flex:1"></span>
-      <button class="icono-accion peligro" data-abre="borrar-{{ p.id }}"
-              title="Eliminar el mensaje entero" aria-label="Eliminar el mensaje entero">{{ iconos.icono('basura') }}</button>
-    </div>
-  </div>
-</dialog>
-
-{# --- Nivel 3: la ventana de UN mensaje suelto ----------------------------- #}
-{% for parte in p.partes %}
-<dialog class="flotante" id="parte-{{ p.id }}-{{ parte.orden }}"
-        {{ 'data-abrir-al-cargar' if abierto == p.id and parte_abierta == parte.orden }}>
-  <div class="cabecera">
-    <h2>{{ p.clave }} · mensaje {{ parte.orden }}</h2>
-    <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
-  </div>
-  <div class="cuerpo">
-    {% if parte.problema %}
-    <div class="mensaje aviso" style="margin-top:0">{{ parte.problema }}</div>
-    {% endif %}
-
-    <form method="post" action="/mensajes/{{ p.id }}/parte/{{ parte.orden }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label for="texto-{{ parte.id }}">Texto</label>
-      <textarea id="texto-{{ parte.id }}" name="texto" rows="8" style="width:100%">{{ parte.texto }}</textarea>
-
-      {# El switch decide si hay adjunto. Apagado, los campos ni se ven: la
-         mayoría de mensajes son solo texto y no tienen por qué enseñar un
-         desplegable y un campo de ID que no van a usar. #}
-      <label class="switch" style="margin-top:14px">
-        <input type="checkbox" name="con_media" value="1" data-revela="media-{{ parte.id }}"
-               {{ 'checked' if parte.media_ref }}>
-        <span class="switch-pista"><span class="switch-bola"></span></span>
-        <span>Incluye imagen o video</span>
-      </label>
-
-      <div id="media-{{ parte.id }}" class="campos" style="margin-top:12px" {{ '' if parte.media_ref else 'hidden' }}>
-        <div>
-          <label for="tipo-{{ parte.id }}">Qué es</label>
-          <select id="tipo-{{ parte.id }}" name="media_tipo" style="width:100%">
-            <option value="imagen" {{ 'selected' if parte.media_tipo != 'video' }}>Imagen</option>
-            <option value="video" {{ 'selected' if parte.media_tipo == 'video' }}>Video</option>
-          </select>
-        </div>
-        <div>
-          <label for="ref-{{ parte.id }}">ID de Google Drive</label>
-          <input id="ref-{{ parte.id }}" name="media_ref" value="{{ parte.media_ref }}" style="width:100%"
-                 placeholder="Pega el enlace de Drive o el ID; se extrae solo">
-        </div>
-      </div>
-
-      <p class="sub" style="margin:10px 0 0">
-        Aquí no se suben archivos: se pone el ID de Drive. Al guardar se intenta
-        descargar para comprobar que existe y es público — no se guarda ninguna
-        copia, solo se comprueba. Si falla, te lo digo aquí mismo.
-      </p>
-
-      <div class="linea" style="justify-content:space-between;margin-top:16px">
-        <button class="icono-accion peligro" type="button" data-abre="quitar-{{ parte.id }}"
-                title="Eliminar este mensaje" aria-label="Eliminar este mensaje">{{ iconos.icono('basura') }}</button>
-        <span class="linea">
-          <button class="mini" type="button" data-cierra>Cancelar</button>
-          <button class="primario">Guardar</button>
-        </span>
-      </div>
-    </form>
-  </div>
-</dialog>
-
-<dialog class="flotante" id="quitar-{{ parte.id }}">
-  <div class="cabecera">
-    <h2>¿Eliminar el mensaje {{ parte.orden }}?</h2>
-    <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
-  </div>
-  <div class="cuerpo">
-    <p style="margin-top:0">
-      Se quita de la cadena de «{{ p.clave }}». Los envíos ya hechos no cambian:
-      cada uno guarda su propia copia de lo que mandó.
-    </p>
-    <form method="post" action="/mensajes/parte/{{ parte.id }}/eliminar" class="linea" style="justify-content:flex-end">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="plantilla_id" value="{{ p.id }}">
-      <button class="mini" type="button" data-cierra>Cancelar</button>
-      <button class="primario">Sí, eliminar</button>
-    </form>
-  </div>
-</dialog>
-{% endfor %}
-
-<dialog class="flotante" id="borrar-{{ p.id }}">
-  <div class="cabecera">
-    <h2>¿Eliminar «{{ p.clave }}»?</h2>
-    <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
-  </div>
-  <div class="cuerpo">
-    <p style="margin-top:0">
-      Se borra con todos sus mensajes y no se puede deshacer. Los envíos ya hechos
-      conservan su copia, así que no cambia nada de lo que ya salió.
-    </p>
-    <form method="post" action="/mensajes/{{ p.id }}/eliminar" class="linea" style="justify-content:flex-end">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="mini" type="button" data-cierra>Cancelar</button>
-      <button class="primario">Sí, eliminar</button>
-    </form>
-  </div>
-</dialog>
-{% endfor %}
-{% endif %}
 
 <dialog class="flotante" id="nuevo-mensaje">
   <div class="cabecera">
@@ -269,9 +101,6 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label for="clave">Clave</label>
       <input id="clave" name="clave" required placeholder="ALAJUELA" style="width:100%">
-      <p class="sub" style="margin:6px 0 16px">
-        Con esto se elige al enviarlo. No puede repetirse.
-      </p>
       <div class="linea" style="justify-content:flex-end">
         <button class="mini" type="button" data-cierra>Cancelar</button>
         <button class="primario">Crear</button>

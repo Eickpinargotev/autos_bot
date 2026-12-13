@@ -1,10 +1,11 @@
-<dialog class="flotante ancha configuracion-mensajes" id="configuracion-tiempos"
+<dialog class="flotante editor-panel ancha configuracion-mensajes" id="configuracion-tiempos"
         {{ 'data-abrir-al-cargar' if configuracion_abierta or request.query_params.get('configuracion') == '1' }}>
   <div class="cabecera">
     <h2>Configuración de mensajes</h2>
     <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
   </div>
   <form method="post" action="/mensajes/configuracion" data-configuracion-mensajes>
+    <input type="hidden" name="seccion" value="{{ request.query_params.get('seccion', 'cfg-publicidad') }}">
     <input type="hidden" name="csrf" value="{{ csrf }}">
     <div class="dialogo-secciones" data-pestanas>
       <nav class="dialogo-nav" aria-label="Secciones de configuración">
@@ -18,7 +19,7 @@
         {% endif %}
         <section id="cfg-publicidad" data-panel>
           <h3>Recordatorios de publicidad</h3>
-          <p class="sub">Estos tres mensajes se usan para todas las ciudades de tu negocio. Los tiempos se cuentan desde la entrada del cliente por el anuncio.</p>
+
           {% set titulos = ['Retomar conversación', 'Resolver dudas', 'Recordar información del curso'] %}
           {% for valor in tiempos_publicidad %}
           {% set i = loop.index %}
@@ -48,18 +49,18 @@
               <button type="button" class="mini" data-inserta-variable="{{ variable }}">{{ etiqueta }}</button>
               {% endfor %}
             </div>
-            <p class="sub">Hasta 2.000 caracteres. Los datos insertados se completan con la información de cada curso.</p>
+
             <details class="previa-publicidad">
               <summary>Vista previa · datos de ejemplo</summary>
               <div data-previa-publicidad>{{ textos_publicidad[i - 1] | replace('{dia}', 'lunes 26 de octubre') | replace('{hora}', '8:00 a. m.') | replace('{valor}', '10000') | replace('{enlace}', 'https://chat.whatsapp.com/EJEMPLO') }}</div>
             </details>
           </article>
           {% endfor %}
-          <p class="sub">Cada recordatorio debe salir después del anterior. La lógica de respuestas y cancelaciones se mantiene.</p>
+
         </section>
         <section id="cfg-pausa" data-panel>
           <h3>Pausa entre mensajes</h3>
-          <p class="sub">Se aplica cuando el sistema, el agente o una publicidad envían varios mensajes seguidos.</p>
+
           <label for="intervalo-mensajes">Pausa entre un mensaje y el siguiente</label>
           <div class="linea">
             <input id="intervalo-mensajes" name="intervalo_mensajes_segundos" type="number"
@@ -70,7 +71,7 @@
         </section>
         <section id="cfg-seguimiento" data-panel>
           <h3>Seguimiento inteligente</h3>
-          <p class="sub">Seguimiento de conversaciones con una respuesta pendiente. Su texto lo genera el agente.</p>
+
           <label class="switch">
             <input type="checkbox" name="recordatorio_habilitado" value="1"
                    {{ 'checked' if config_recordatorios.habilitado }}>
@@ -88,11 +89,18 @@
               <option value="horas" {{ 'selected' if config_recordatorios.unidad == 'horas' }}>horas</option>
             </select>
           </div>
+          <label for="seguimiento-maximo">Cantidad máxima</label>
+          <select id="seguimiento-maximo" name="maximo_recordatorios"
+                  {{ 'aria-invalid=true aria-describedby=configuracion-error' if campo_error == 'maximo_recordatorios' }}>
+            {% for numero in range(1, 6) %}
+            <option value="{{ numero }}" {{ 'selected' if config_recordatorios.maximo_recordatorios | int == numero }}>{{ numero }}</option>
+            {% endfor %}
+          </select>
         </section>
       </div>
     </div>
     <div class="configuracion-mensajes-pie">
-      <p class="sub">Los cambios se aplican a nuevos recordatorios. Los ya programados conservan su texto y su hora.</p>
+
       <div class="linea">
         <button class="mini" type="button" data-cierra>Cancelar</button>
         <button class="primario">Guardar configuración</button>

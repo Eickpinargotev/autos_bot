@@ -92,7 +92,7 @@ def test_el_panel_avisa_de_los_que_hay_que_partir(sesion_cliente):
 
     cuerpo = sesion_cliente.get("/conocimiento").text
 
-    assert f"pasan de {trazabilidad.LIMITE_CHUNK} caracteres" in cuerpo
+    assert f"superan {trazabilidad.LIMITE_CHUNK} caracteres" in cuerpo
 
 
 def test_sin_chunks_largos_no_aparece_el_aviso(sesion_cliente):
@@ -100,7 +100,7 @@ def test_sin_chunks_largos_no_aparece_el_aviso(sesion_cliente):
 
     cuerpo = sesion_cliente.get("/conocimiento").text
 
-    assert "pasan de" not in cuerpo
+    assert f"superan {trazabilidad.LIMITE_CHUNK}" not in cuerpo
 
 
 # --- La ruta, entera ----------------------------------------------------------
@@ -131,16 +131,15 @@ def test_pasarse_del_limite_desde_el_panel_avisa_y_no_guarda(sesion_cliente):
     assert trazabilidad.listar_chunks(1) == []
 
 
-def test_la_banda_entera_abre_la_edicion(sesion_cliente):
-    """El botón «Editar» sobraba: si al pulsar la banda no pasa nada, lo que hay
-    que explicar es por qué no."""
+def test_el_editor_y_el_control_de_activacion_tienen_acciones_distintas(sesion_cliente):
     chunk = trazabilidad.crear_chunk(1, "Cuesta 45.000 colones.")
 
     cuerpo = sesion_cliente.get("/conocimiento").text
 
     assert f'data-abre="editar-{chunk["id"]}"' in cuerpo
     assert f'id="editar-{chunk["id"]}"' in cuerpo
-    assert ">Editar<" not in cuerpo
+    assert 'aria-label="Editar contenido"' in cuerpo
+    assert f'action="/conocimiento/{chunk["id"]}/activo"' in cuerpo
 
 
 def test_borrar_un_chunk_pide_confirmacion(sesion_cliente):

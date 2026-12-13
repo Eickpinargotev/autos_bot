@@ -1,15 +1,16 @@
 {% for r in registros %}
 <tr data-registro-id="{{ r.id }}">
-  <td style="white-space:nowrap"><strong>{{ r.registro }}</strong></td>
-  <td>{{ r.nombre or '—' }}</td>
-  <td>
+  <td role="cell" data-etiqueta="Número" style="white-space:nowrap"><strong>{{ r.registro }}</strong></td>
+  <td role="cell" data-etiqueta="Nombre">{{ r.nombre or '—' }}</td>
+  <td role="cell" data-etiqueta="Palabra clave">
     {% if r.palabra_clave %}{{ r.palabra_clave }}
     {% else %}<span class="pastilla">Histórico</span>{% endif %}
   </td>
-  <td style="white-space:nowrap">{{ r.creado_en | fecha }}</td>
-  <td class="acciones">
+  <td role="cell" data-etiqueta="Fecha" style="white-space:nowrap">{{ r.creado_en | fecha }}</td>
+  <td role="cell" data-etiqueta="" class="acciones">
     <form method="post" action="/registros/{{ r.id }}/eliminar"
-          onsubmit="return confirm('Este número dejará de recibir el SINPE para usuarios registrados. ¿Eliminarlo?')">
+          data-confirmar="¿Eliminar {{ r.registro }}?"
+          data-impacto="El número dejará de recibir el SINPE para usuarios registrados.">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="mini peligro">Eliminar</button>
     </form>
@@ -17,7 +18,7 @@
 </tr>
 {% else %}
   {% if mostrar_vacio %}
-  <tr><td colspan="5" class="vacio">
+  <tr role="row"><td colspan="5" class="vacio">
     {% if busqueda %}Ese número no está en la lista de usuarios registrados.
     {% else %}Todavía no hay usuarios registrados.{% endif %}
   </td></tr>

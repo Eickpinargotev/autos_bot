@@ -6,16 +6,19 @@
    por qué— se abre en una ventana sin salir de aquí. #}
 
 {% block contenido %}
-<h1>Envíos</h1>
-<p class="sub">
-  Cada tanda es una sesión. Salen uno cada unos quince segundos con un margen
-  aleatorio, así que una lista larga tarda un rato: la barra avanza sola.
-  Las sesiones se borran solas a los {{ retencion_dias }} días.
-</p>
-
-{# El fragmento se vuelve a pedir cuando el worker mueve algo (tema «envios»),
-   no cada N segundos: la barra avanza sola y sin consultar de más. `data-cada`
-   queda de respaldo por si el flujo de eventos no se pudiera establecer. #}
+<header class="titulo-con-acciones">
+  <h1>Envíos</h1>
+  <div class="acciones-cabecera">
+    <a class="boton primario" href="/enviar">Nuevo envío</a>
+  </div>
+</header>
+<div class="filtros" aria-label="Filtrar envíos" data-filtros-envios>
+  <button type="button" data-filtro-envio="todos" aria-pressed="true">Todos</button>
+  <button type="button" data-filtro-envio="en-curso" aria-pressed="false">En curso</button>
+  <button type="button" data-filtro-envio="programado" aria-pressed="false">Programados</button>
+  <button type="button" data-filtro-envio="errores" aria-pressed="false">Con errores</button>
+</div>
+<p class="vacio" data-envios-sin-resultados hidden>Sin envíos con ese estado</p>
 <div data-vivo="envios" data-refrescar="/envios/sesiones" data-cada="5000">
   {% include "_envios_sesiones.html" %}
 </div>

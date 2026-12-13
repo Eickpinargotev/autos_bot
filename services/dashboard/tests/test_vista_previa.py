@@ -32,7 +32,10 @@ DIRECTORIO_VISTAS = "_local/vistas"
 
 
 def _volcar(sesion, ruta: str, salida: str) -> None:
-    html = sesion.get(ruta).text
+    respuesta = sesion.get(ruta)
+    assert respuesta.status_code == 200
+    assert respuesta.url.path == ruta.split("?")[0]
+    html = respuesta.text
     css = open("src/static/app.css", encoding="utf-8").read()
     js = open("src/static/app.js", encoding="utf-8").read()
     html = _HOJA.sub(lambda _: f"<style>{css}</style>", html)
@@ -89,26 +92,31 @@ def test_sesiones_de_envio(sesion_cliente, monkeypatch):
     from src.services import media, mensajeria
 
     monkeypatch.setattr(media, "verificar", lambda ref, tipo: (True, ""))
-    plantilla = mensajeria.crear_plantilla("ALAJUELA", "german")
-    mensajeria.guardar_parte(plantilla["id"], 1, "El curso empieza el lunes a las 6 pm.", "", "")
+    plantilla = mensajeria.crear_plantilla(1, "ALAJUELA", "german")
+    mensajeria.guardar_parte(1, plantilla["id"], 1, "El curso empieza el lunes a las 6 pm.", "", "")
 
     def _tanda(cuantos):
         return svc_envios.crear_lote(
-            categoria="mensaje", referencia_id=plantilla["id"], canal="whatsapp",
+            proyecto_id=1, categoria="mensaje", referencia_id=plantilla["id"], canal="whatsapp",
             destinos=[f"5068888{i:04d}" for i in range(cuantos)], usuario="german",
         )
 
     en_curso = _tanda(40)
-    ids = [d["id"] for d in svc_envios.destinos_de(en_curso["id"])]
+    ids = [d["id"] for d in svc_envios.destinos_de(1, en_curso["id"])]
     pool.ejecutar("UPDATE envios SET estado='enviado' WHERE id = ANY(%s)", (ids[:11],))
     pool.ejecutar("UPDATE envios SET estado='error', error_cliente='El número no está en WhatsApp' WHERE id = ANY(%s)", (ids[11:13],))
 
     terminada = _tanda(8)
-    ids = [d["id"] for d in svc_envios.destinos_de(terminada["id"])]
+    ids = [d["id"] for d in svc_envios.destinos_de(1, terminada["id"])]
     pool.ejecutar("UPDATE envios SET estado='enviado' WHERE id = ANY(%s)", (ids[:7],))
     pool.ejecutar("UPDATE envios SET estado='error', error_cliente='No se pudo abrir la imagen' WHERE id = %s", (ids[7],))
     pool.ejecutar("UPDATE envios_lote SET creado_en = NOW() - INTERVAL '3 hours' WHERE id = %s", (terminada["id"],))
 
+    programada = _tanda(4)
+    pool.ejecutar(
+        "UPDATE envios_lote SET empieza_en = NOW() + INTERVAL '3 hours' WHERE id = %s",
+        (programada["id"],),
+    )
     _volcar(sesion_cliente, "/envios", "vista_envios.html")
     _volcar(sesion_cliente, "/enviar", "vista_enviar.html")
 
@@ -117,7 +125,7 @@ def test_sesiones_de_envio(sesion_cliente, monkeypatch):
 def test_palabras_clave(sesion_cliente):
     from src.services import palabras_clave
 
-    tareas = next(p for p in palabras_clave.listar() if p["palabra"] == "tareas")
+    tareas = next(p for p in palabras_clave.listar(1) if p["palabra"] == "tareas")
     _volcar(sesion_cliente, f"/palabras-clave?abierta={tareas['id']}", "vista_palabras.html")
 
 
@@ -127,12 +135,12 @@ def test_lista_de_mensajes(sesion_cliente, monkeypatch):
     from src.services import media, mensajeria
 
     monkeypatch.setattr(media, "verificar", lambda ref, tipo: (True, ""))
-    alajuela = mensajeria.crear_plantilla("ALAJUELA", "german")
-    mensajeria.guardar_parte(alajuela["id"], 1, "Buenas! El curso empieza el lunes a las 6 pm.", "", "")
-    mensajeria.guardar_parte(alajuela["id"], 2, "Aquí tiene el mapa del local.", "imagen", "1AbC_defGHIjklMNO")
+    alajuela = mensajeria.crear_plantilla(1, "ALAJUELA", "german")
+    mensajeria.guardar_parte(1, alajuela["id"], 1, "Buenas! El curso empieza el lunes a las 6 pm.", "", "")
+    mensajeria.guardar_parte(1, alajuela["id"], 2, "Aquí tiene el mapa del local.", "imagen", "1AbC_defGHIjklMNO")
 
-    heredia = mensajeria.crear_plantilla("HEREDIA", "german")
-    mensajeria.guardar_parte(heredia["id"], 1, "", "", "")
+    heredia = mensajeria.crear_plantilla(1, "HEREDIA", "german")
+    mensajeria.guardar_parte(1, heredia["id"], 1, "", "", "")
 
     _volcar(sesion_cliente, f"/mensajes?abierto={alajuela['id']}&parte=2", "vista_mensajes.html")
 
@@ -142,10 +150,11 @@ def test_base_de_conocimiento(sesion_cliente):
     from src.services import trazabilidad
 
     trazabilidad.crear_chunk(
+        1,
         "El curso teórico cuesta 45.000 colones e incluye el material de estudio. "
         "Se paga en efectivo el mismo día, no se cobra nada por adelantado."
     )
-    trazabilidad.crear_chunk("Las clases prácticas son de dos horas y se agendan por WhatsApp.")
+    trazabilidad.crear_chunk(1, "Las clases prácticas son de dos horas y se agendan por WhatsApp.")
     pool.ejecutar("INSERT INTO rag_chunks (contenido) VALUES (%s)", ("x" * 1400,))
 
     _volcar(sesion_cliente, "/conocimiento", "vista_conocimiento.html")

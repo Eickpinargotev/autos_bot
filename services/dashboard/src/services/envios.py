@@ -205,7 +205,8 @@ def listar_lotes(proyecto_id: int, limite: int = 60) -> list[dict[str, Any]]:
                -- minuto de margen, cualquier diferencia de reloj entre las dos
                -- columnas haría que una tanda inmediata dijera que está
                -- programada para la hora a la que ya está saliendo.
-               (l.empieza_en > l.creado_en + INTERVAL '1 minute')  AS programada
+               (l.empieza_en > l.creado_en + INTERVAL '1 minute')  AS programada,
+               (l.empieza_en > NOW()) AS inicio_pendiente
         FROM envios_lote l
         LEFT JOIN envios e ON e.lote_id = l.id
         WHERE l.proyecto_id = %s
@@ -250,7 +251,8 @@ def obtener_lote(proyecto_id: int, lote_id: int) -> dict[str, Any] | None:
                -- minuto de margen, cualquier diferencia de reloj entre las dos
                -- columnas haría que una tanda inmediata dijera que está
                -- programada para la hora a la que ya está saliendo.
-               (l.empieza_en > l.creado_en + INTERVAL '1 minute')  AS programada
+               (l.empieza_en > l.creado_en + INTERVAL '1 minute')  AS programada,
+               (l.empieza_en > NOW()) AS inicio_pendiente
         FROM envios_lote l
         LEFT JOIN envios e ON e.lote_id = l.id
         WHERE l.proyecto_id = %s AND l.id = %s

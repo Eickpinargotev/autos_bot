@@ -114,6 +114,8 @@ def _preguntas_auditoria(negocio_id: int) -> dict:
         "preguntas": trazabilidad.listar_preguntas_sin_respuesta(negocio_id),
         "retencion_horas": trazabilidad.PREGUNTAS_RETENCION_HORAS,
         "url_lista_preguntas": f"/admin/negocios/{negocio_id}/preguntas/lista",
+        "miga_final": "Preguntas sin respuesta",
+        "miga_padre": {"etiqueta": proyecto["nombre"], "url": f"/admin/negocios/{negocio_id}"},
     }
 
 
@@ -395,11 +397,13 @@ def marcar_incidencia(
     incidencia_id: int,
     nota: str = Form(""),
     csrf: str = Form(""),
+    abiertas: str = Form(""),
     usuario=Depends(security.requiere_admin),
 ):
     security.verificar_csrf(request, csrf)
     mensajeria.marcar_incidencia_revisada(incidencia_id, nota)
-    return RedirectResponse(url="/admin/incidencias?aviso=Incidencia marcada como revisada.", status_code=303)
+    filtro = "abiertas=1&" if abiertas == "1" else ""
+    return RedirectResponse(url=f"/admin/incidencias?{filtro}aviso=Incidencia+revisada", status_code=303)
 
 
 # --- Usuarios ----------------------------------------------------------------

@@ -2,21 +2,19 @@
 {% block titulo %}Registros{% endblock %}
 
 {% block contenido %}
-<div class="titulo-con-acciones">
-  <div>
-    <h1>Usuarios registrados</h1>
-    <p class="sub">
-      Personas que alguna vez enviaron una palabra clave. El bot usa esta lista
-      para entregarles el SINPE y el formulario correspondientes.
-    </p>
-  </div>
+<header class="titulo-con-acciones">
+  <h1>Registros</h1>
   <div class="acciones-cabecera">
-    <button type="button" data-abre="cargar-registros">Cargar CSV</button>
-    <button class="primario" type="button" data-abre="agregar-registro">Añadir registro</button>
-    <a class="boton" href="/registros/descargar">Descargar CSV</a>
+    <details class="opciones">
+      <summary class="boton" aria-label="Más opciones">{{ iconos.icono("mas") }}</summary>
+      <div class="opciones-lista">
+        <button type="button" data-abre="cargar-registros">Importar CSV</button>
+        <a class="boton" href="/registros/descargar">Descargar CSV</a>
+      </div>
+    </details>
+    <button type="button" class="primario" data-abre="agregar-registro">Añadir registro</button>
   </div>
-</div>
-
+</header>
 <dialog class="flotante" id="agregar-registro">
   <div class="cabecera">
     <h2>Añadir usuario registrado</h2>
@@ -37,9 +35,6 @@
         <option value="transporte">transporte</option>
       </select>
       <input type="hidden" name="canal" value="whatsapp">
-      <p class="sub" style="margin:10px 0 0">
-        Al agregarlo, el bot lo reconocerá inmediatamente como usuario registrado.
-      </p>
       <div class="linea" style="justify-content:flex-end;margin-top:16px">
         <button class="mini" type="button" data-cierra>Cancelar</button>
         <button class="primario">Añadir</button>
@@ -59,10 +54,7 @@
       <label for="archivo-registros">Archivo CSV</label>
       <input id="archivo-registros" name="archivo" type="file" accept=".csv,text/csv"
              required style="width:100%">
-      <p class="sub" style="margin:10px 0 0">
-        Acepta el archivo histórico original y el CSV descargado desde esta página.
-        Los duplicados se omiten y ningún registro existente se borra.
-      </p>
+
       <div class="linea" style="justify-content:flex-end;margin-top:16px">
         <button class="mini" type="button" data-cierra>Cancelar</button>
         <button class="primario">Cargar CSV</button>
@@ -71,27 +63,25 @@
   </div>
 </dialog>
 
-<form class="panel linea" method="get" action="/registros" style="align-items:flex-end">
+<form class="filtros" method="get" action="/registros" style="align-items:flex-end">
   <div style="flex:1;min-width:220px">
-    <label for="buscar-registro">Buscar número en toda la lista</label>
+    <label for="buscar-registro">Número</label>
     <input id="buscar-registro" name="q" value="{{ busqueda }}"
            inputmode="tel" autocomplete="off" placeholder="Ej. +506 8888 8888"
            style="width:100%">
   </div>
-  <button class="primario">Buscar</button>
+  <button>Buscar</button>
   {% if busqueda %}<a class="boton" href="/registros">Limpiar</a>{% endif %}
 </form>
 
-{% if busqueda %}
-<p class="sub">Resultado exacto para <strong>{{ busqueda }}</strong>.</p>
-{% endif %}
 
-<div class="panel tabla-scroll">
-  <table>
-    <thead>
-      <tr><th>Número</th><th>Nombre</th><th>Palabra clave</th><th>Fecha de registro</th><th></th></tr>
+
+<div class="panel tabla-scroll tabla-adaptable">
+  <table role="table">
+    <thead role="rowgroup">
+      <tr role="row"><th scope="col" role="columnheader">Número</th><th scope="col" role="columnheader">Nombre</th><th scope="col" role="columnheader">Palabra clave</th><th scope="col" role="columnheader">Fecha de registro</th><th scope="col" role="columnheader"></th></tr>
     </thead>
-    <tbody data-registros-tabla>
+    <tbody role="rowgroup" data-registros-tabla>
       {% include "_registros_filas.html" %}
     </tbody>
   </table>

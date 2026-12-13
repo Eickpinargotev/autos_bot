@@ -138,7 +138,7 @@ def test_configuracion_convierte_horas_y_permite_apagar():
     assert fila["maximo_recordatorios"] == 1
 
 
-def test_la_pagina_muestra_una_tarjeta_y_modales_por_agente(sesion_cliente):
+def test_la_pagina_muestra_el_listado_y_editores_por_agente(sesion_cliente):
     instrucciones.guardar(1, "Otra versión del supervisor.", "dueño", "supervisor")
     html = sesion_cliente.get("/agente/instrucciones").text
 
@@ -147,14 +147,14 @@ def test_la_pagina_muestra_una_tarjeta_y_modales_por_agente(sesion_cliente):
         assert meta["codigo"] in html
     assert "Editar agente: Alquiler" in html
     assert 'data-carga="/agente/prompts/supervisor/historial"' in html
-    assert "Recordatorios automáticos activos" in html
-    assert 'name="maximo_recordatorios"' in html
-    assert "1 recordatorio" in html
+    assert "Configurar seguimiento" in html
+    assert 'name="maximo_recordatorios"' not in html
+    assert 'name="maximo_recordatorios"' in sesion_cliente.get("/mensajes?configuracion=1&seccion=cfg-seguimiento").text
     assert "CUÁNDO NO ENVIAR" in html
 
     historial = sesion_cliente.get("/agente/prompts/supervisor/historial").text
     assert "Historial: Supervisor" in historial
-    assert "Rollback" in historial
+    assert "Restaurar versión" in historial
 
 
 def test_las_rutas_guardan_prompt_y_configuracion(sesion_cliente):

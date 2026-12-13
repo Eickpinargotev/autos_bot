@@ -75,6 +75,8 @@ def _mostrar_plantillas(request, usuario, formulario=None, error_configuracion="
         recordatorios["habilitado"] = bool(formulario["recordatorio_habilitado"])
         recordatorios["cantidad"] = formulario["recordatorio_cantidad"]
         recordatorios["unidad"] = formulario["recordatorio_unidad"]
+        if formulario["maximo_recordatorios"] is not None:
+            recordatorios["maximo_recordatorios"] = formulario["maximo_recordatorios"]
         for i in range(1, 4):
             publicidad[i - 1] = {"cantidad": formulario[f"publicidad_{i}_cantidad"],
                                  "unidad": formulario[f"publicidad_{i}_unidad"]}
@@ -131,6 +133,8 @@ def guardar_configuracion_de_tiempos(
     recordatorio_habilitado: str = Form(""),
     recordatorio_cantidad: str = Form(""),
     recordatorio_unidad: str = Form(""),
+    maximo_recordatorios: str | None = Form(None),
+    seccion: str = Form(""),
     publicidad_1_cantidad: str = Form(""),
     publicidad_1_unidad: str = Form(""),
     publicidad_2_cantidad: str = Form(""),
@@ -157,6 +161,7 @@ def guardar_configuracion_de_tiempos(
         "recordatorio_habilitado": recordatorio_habilitado,
         "recordatorio_cantidad": recordatorio_cantidad,
         "recordatorio_unidad": recordatorio_unidad,
+        "maximo_recordatorios": maximo_recordatorios,
     }
     for i, ((cantidad, unidad), texto) in enumerate(zip(tiempos_publicidad, textos), 1):
         formulario.update({f"publicidad_{i}_cantidad": cantidad,
@@ -166,7 +171,7 @@ def guardar_configuracion_de_tiempos(
             proyecto_id,
             intervalo_mensajes_segundos, tiempos_publicidad,
             bool(recordatorio_habilitado), recordatorio_cantidad, recordatorio_unidad,
-            usuario["usuario"], textos,
+            usuario["usuario"], textos, maximo_recordatorios=maximo_recordatorios,
         )
     except ValueError as exc:
         respuesta = _mostrar_plantillas(
@@ -174,9 +179,10 @@ def guardar_configuracion_de_tiempos(
         )
         respuesta.status_code = 422
         return respuesta
-    return RedirectResponse(
-        url="/mensajes?configuracion=1&aviso=Configuración+de+mensajes+guardada", status_code=303
-    )
+    destino = "/mensajes?configuracion=1&aviso=Configuración+de+mensajes+guardada"
+    if seccion in {"cfg-publicidad", "cfg-pausa", "cfg-seguimiento"}:
+        destino += f"&seccion={seccion}"
+    return RedirectResponse(url=destino, status_code=303)
 
 
 @router.post("/mensajes")

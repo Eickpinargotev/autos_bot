@@ -318,14 +318,26 @@
     return window.matchMedia(ESTRECHO).matches;
   }
 
+  var lateral = document.getElementById("lateral");
+  var botonLateral = document.querySelector("button[data-alternar='lateral']");
+
   function pintarVelo() {
-    if (velo) velo.hidden = !document.body.classList.contains("lateral-abierto");
+    if (!lateral) return;
+    var movil = esEstrecho();
+    var abierto = movil ? document.body.classList.contains("lateral-abierto") :
+      !document.body.classList.contains("lateral-plegado");
+    velo.hidden = !(movil && abierto);
+    lateral.inert = !abierto;
+    document.querySelector("main").inert = movil && abierto;
+    document.body.classList.toggle("menu-movil-activo", movil && abierto);
+    botonLateral.setAttribute("aria-expanded", String(abierto));
   }
 
   if (localStorage.getItem("lateral") === "plegado") {
     document.body.classList.add("lateral-plegado");
   }
 
+  pintarVelo();
   document.addEventListener("click", function (e) {
     var disparador = e.target.closest && e.target.closest("[data-alternar='lateral']");
     if (!disparador) return;
@@ -333,11 +345,14 @@
     if (esEstrecho()) {
       document.body.classList.toggle("lateral-abierto");
       pintarVelo();
+      if (lateral.inert) botonLateral.focus();
+      else lateral.querySelector("nav a")?.focus();
       return;
     }
 
     var plegado = document.body.classList.toggle("lateral-plegado");
     localStorage.setItem("lateral", plegado ? "plegado" : "abierto");
+    pintarVelo();
   });
 
   // Al pasar a escritorio se descarta el estado de móvil: si no, el velo
@@ -357,29 +372,46 @@
 
     if (abre && contenedor.contains(abre)) {
       menu.hidden = !menu.hidden;
+      abre.setAttribute("aria-expanded", String(!menu.hidden));
       return;
     }
     // Cualquier clic fuera lo cierra.
-    if (!menu.hidden && !menu.contains(e.target)) menu.hidden = true;
+    if (!menu.hidden && !menu.contains(e.target)) {
+      menu.hidden = true;
+      contenedor.querySelector("[data-abre-menu]").setAttribute("aria-expanded", "false");
+    }
   });
 
-  /* 4. Copiar al portapapeles.
-        <span class="credencial" data-copiar>…</span>: un clic copia su texto.
-        Es para las URLs de webhook, que hay que pegar en otra aplicación y son
-        demasiado largas para seleccionarlas a mano sin equivocarse. */
   document.addEventListener("click", function (e) {
-    var nodo = e.target.closest && e.target.closest("[data-copiar]");
-    if (!nodo || !navigator.clipboard) return;
-
-    navigator.clipboard.writeText(nodo.textContent.trim()).then(function () {
-      var previo = nodo.getAttribute("data-etiqueta") || "";
-      nodo.setAttribute("data-etiqueta", "copiado");
-      setTimeout(function () {
-        if (previo) nodo.setAttribute("data-etiqueta", previo);
-        else nodo.removeAttribute("data-etiqueta");
-      }, 1500);
-    });
+    var nodo = e.target.closest("[data-copiar]");
+    if (!nodo) return;
+    var valor = nodo.dataset.copiar || nodo.textContent.trim();
+    if (!navigator.clipboard) {
+      mostrarAviso("Portapapeles no disponible", true);
+      return;
+    }
+    navigator.clipboard.writeText(valor).then(function () {
+      mostrarAviso("Copiado");
+    }).catch(function () { mostrarAviso("No se pudo copiar", true); });
   });
+
+  function mostrarAviso(texto, error) {
+    var aviso = document.createElement("div");
+    aviso.className = "toast" + (error ? " malo" : "");
+    aviso.setAttribute("role", error ? "alert" : "status");
+    aviso.textContent = texto;
+    var dialogo = document.querySelector("dialog[open]:not(.solapado)");
+    if (dialogo) {
+      var avisos = dialogo.querySelector(".avisos");
+      if (!avisos) {
+        avisos = document.createElement("div");
+        avisos.className = "avisos";
+        dialogo.append(avisos);
+      }
+      avisos.append(aviso);
+    } else document.querySelector(".avisos")?.append(aviso);
+    setTimeout(function () { aviso.remove(); }, error ? 7000 : 4000);
+  }
 
   /* 5. Avisos flotantes (abajo a la derecha).
         Los de éxito se van solos a los 4 s; los errores esperan a que los
@@ -401,6 +433,117 @@
         Los formularios que cambian algo irreversible (regenerar el webhook,
         eliminar) viven dentro de su propio <dialog> de confirmación, así que
         no hace falta un confirm() aparte. */
+  var cargasFragmento = new WeakMap();
+  var dialogos = [];
+  var restaurandoEditor = false;
+  var formulariosModificados = new WeakSet();
+
+  function enfocarDisparador(disparador) {
+    if (!disparador?.isConnected) return;
+    var opciones = disparador.closest(".opciones");
+    if (opciones && !opciones.open) opciones.querySelector("summary").focus();
+    else disparador.focus({ preventScroll: true });
+  }
+
+  function abrirDialogo(dialogo, disparador) {
+    if (!dialogo || dialogo.open) return;
+    var padre = dialogos.at(-1)?.dialogo;
+    if (padre && !padre.contains(dialogo)) padre.classList.add("solapado");
+    dialogos.push({ dialogo: dialogo, disparador: disparador });
+    if (disparador?.matches("[data-abre]") && dialogo.classList.contains("editor-panel") &&
+        !restaurandoEditor) {
+      history.pushState({ editor: dialogo.id }, "", location.href);
+    }
+    var titulo = dialogo.querySelector(".cabecera h2");
+    if (titulo && !dialogo.hasAttribute("aria-labelledby")) {
+      titulo.id ||= dialogo.id + "-titulo";
+      dialogo.setAttribute("aria-labelledby", titulo.id);
+    }
+    dialogo.showModal();
+  }
+
+  function cerrarEditor(dialogo) {
+    var pendientes = Array.from(dialogo.querySelectorAll("form")).filter(function (form) {
+      return form.closest("dialog") === dialogo && formulariosModificados.has(form);
+    });
+    if (dialogo.classList.contains("editor-panel") && pendientes.length) {
+      if (restaurandoEditor) history.pushState({ editor: dialogo.id }, "", location.href);
+      var confirmar = document.getElementById("confirmar-salida");
+      abrirDialogo(confirmar, document.activeElement);
+      confirmar.querySelector("[data-descartar]").onclick = function () {
+        pendientes.forEach(function (form) {
+          var lista = form.querySelector("[data-lista-mensajes]");
+          if (lista && filasOriginales.has(lista)) {
+            lista.replaceChildren(...filasOriginales.get(lista));
+            filasOriginales.delete(lista);
+            renumerarMensajes(form);
+          }
+          form.reset();
+          form.querySelectorAll("[data-revela]").forEach(function (campo) {
+            campo.dispatchEvent(new Event("change", { bubbles: true }));
+          });
+          form.querySelectorAll("textarea").forEach(function (campo) {
+            campo.dispatchEvent(new Event("input", { bubbles: true }));
+          });
+          formulariosModificados.delete(form);
+        });
+        confirmar.close();
+        dialogo.close();
+      };
+      return;
+    }
+    dialogo.close();
+  }
+
+  document.addEventListener("cancel", function (e) {
+    e.preventDefault();
+    cerrarEditor(e.target);
+  }, true);
+  document.addEventListener("close", function (e) {
+    var indice = dialogos.findIndex(function (entrada) { return entrada.dialogo === e.target; });
+    if (indice < 0) return;
+    var entrada = dialogos.splice(indice, 1)[0];
+    if (history.state?.editor === e.target.id) history.back();
+    var ultimo = dialogos.at(-1);
+    if (ultimo) ultimo.dialogo.classList.remove("solapado");
+    if (!ultimo || ultimo.dialogo.contains(entrada.disparador)) enfocarDisparador(entrada.disparador);
+  }, true);
+  window.addEventListener("popstate", function (evento) {
+    var id = evento.state?.editor;
+    var abiertos = dialogos.filter(function (entrada) { return entrada.dialogo.open; });
+    var ultimo = abiertos.at(-1)?.dialogo;
+    var editor = abiertos.findLast(function (entrada) {
+      return entrada.dialogo.classList.contains("editor-panel");
+    })?.dialogo;
+    if (id === editor?.id) return;
+
+    restaurandoEditor = true;
+    try {
+      var destino = id ? document.getElementById(id) : null;
+      var disparador = id && document.querySelector('[data-abre="' + CSS.escape(id) + '"]');
+      if (destino && !destino.open && disparador) {
+        disparador.click();
+      } else if (editor && ultimo === editor) {
+        cerrarEditor(editor);
+      } else if (editor && ultimo) {
+        history.pushState({ editor: editor.id }, "", location.href);
+        cerrarEditor(ultimo);
+      }
+    } finally {
+      restaurandoEditor = false;
+    }
+  });
+
+  function marcarCambio(e) {
+    var form = e.target.closest(".editor-panel form");
+    if (form) formulariosModificados.add(form);
+  }
+  document.addEventListener("input", marcarCambio);
+  document.addEventListener("change", marcarCambio);
+  document.addEventListener("submit", function (e) {
+    formulariosModificados.delete(e.target);
+  });
+
   function abrirDesde(elemento, objetivo) {
     // Un control PROPIO dentro de algo que abre ventana manda sobre él. Pasa en
     // las bandas del conocimiento: la banda entera abre la edición, pero lleva
@@ -411,18 +554,25 @@
 
     var destino = document.getElementById(objetivo.getAttribute("data-abre"));
     if (!destino || !destino.showModal) return false;
-    destino.showModal();
+    abrirDialogo(destino, objetivo);
     return true;
   }
 
   document.addEventListener("click", function (e) {
+    var siguiente = e.target.closest("[data-siguiente-dialogo]");
+    if (siguiente) {
+      var anterior = siguiente.closest("dialog");
+      anterior.close();
+      abrirDialogo(document.getElementById(siguiente.dataset.siguienteDialogo), null);
+      return;
+    }
     var abre = e.target.closest && e.target.closest("[data-abre]");
     if (abre && abrirDesde(e.target, abre)) return;
 
     var cierra = e.target.closest && e.target.closest("[data-cierra]");
     if (cierra) {
       var dialogo = cierra.closest("dialog");
-      if (dialogo) dialogo.close();
+      if (dialogo) cerrarEditor(dialogo);
     }
   });
 
@@ -450,7 +600,7 @@
         que es como quedan apiladas: al cerrar la de arriba aparece la de
         debajo, igual que si las hubieras abierto tú. */
   document.querySelectorAll("dialog[data-abrir-al-cargar]").forEach(function (dialogo) {
-    if (dialogo.showModal) dialogo.showModal();
+    abrirDialogo(dialogo, null);
     if (dialogo.hasAttribute("data-carga-inicial")) cargarFragmento(dialogo);
   });
 
@@ -509,25 +659,47 @@
         Lo usan las sesiones de envío: el detalle de una tanda (qué número falló
         y por qué) se pide al ABRIR su ventana, no al pintar la lista. Con veinte
         sesiones serían veinte consultas en cada refresco de las barras. */
-  function cargarFragmento(disparador) {
-    var destino = document.getElementById(disparador.getAttribute("data-carga-en"));
-    if (!destino) return false;
+  function cargarFragmento(disparador, ruta) {
+    var destino = document.getElementById(disparador.dataset.cargaEn);
+    var url = ruta || disparador.dataset.carga || disparador.dataset.cargaInicial;
+    if (!destino || !url) return false;
+    cargasFragmento.get(destino)?.abort();
+    var solicitud = new AbortController();
+    cargasFragmento.set(destino, solicitud);
+    destino.innerHTML = '<p class="vacio" role="status">Cargando…</p>';
+    destino.setAttribute("aria-busy", "true");
 
-    // Si es un enlace (el «ver solo los que fallaron» de dentro de la ventana),
-    // se carga en su sitio en vez de navegar fuera.
-    destino.innerHTML = '<p class="sub">Cargando…</p>';
-    var url = disparador.getAttribute("data-carga") || disparador.getAttribute("data-carga-inicial");
-    if (!url) return false;
-    fetch(url, { headers: { "X-Fragmento": "1" } })
-      .then(function (r) { return r.ok ? r.text() : null; })
+    fetch(url, { headers: { "X-Fragmento": "1" }, signal: solicitud.signal })
+      .then(function (r) {
+        if (!r.ok || r.redirected) throw new Error();
+        return r.text();
+      })
       .then(function (html) {
-        destino.innerHTML = html === null ? '<p class="vacio">No se pudo cargar.</p>' : html;
-        destino.querySelectorAll("dialog[data-abrir-al-cargar]").forEach(function (dialogo) {
-          if (dialogo.showModal) dialogo.showModal();
-        });
+        if (solicitud.signal.aborted) return;
+        destino.innerHTML = html;
+        var operador = destino.closest("dialog");
+        var titulo = destino.querySelector(".cabecera h2");
+        if (titulo && operador) {
+          titulo.id ||= operador.id + "-titulo";
+          operador.setAttribute("aria-labelledby", titulo.id);
+        }
+        prepararEditores(destino);
+        iniciarContadores(destino);
+        if (operador?.open) {
+          var foco = destino.querySelector(".cabecera button, .cuerpo input");
+          if (foco) foco.focus({ preventScroll: true });
+          destino.querySelectorAll("dialog[data-abrir-al-cargar]").forEach(function (dialogo) {
+            abrirDialogo(dialogo, foco);
+          });
+        }
       })
       .catch(function () {
-        destino.innerHTML = '<p class="vacio">No se pudo cargar.</p>';
+        if (solicitud.signal.aborted) return;
+        destino.innerHTML = '<div class="cuerpo"><p role="alert">No se pudo cargar.</p><button type="button">Reintentar</button> <button type="button" data-cierra>Cerrar</button></div>';
+        destino.querySelector("button").addEventListener("click", function () { cargarFragmento(disparador, url); });
+      })
+      .finally(function () {
+        if (cargasFragmento.get(destino) === solicitud) destino.removeAttribute("aria-busy");
       });
     return true;
   }
@@ -535,6 +707,8 @@
   document.addEventListener("click", function (e) {
     var disparador = e.target.closest && e.target.closest("[data-carga]");
     if (!disparador) return;
+    var control = e.target.closest("button, a, input, label, select, textarea");
+    if (control && control !== disparador && disparador.contains(control)) return;
     // Si es un enlace se carga en su sitio en vez de navegar fuera.
     e.preventDefault();
     cargarFragmento(disparador);
@@ -551,11 +725,15 @@
 
   /* Editor de cadenas de fragmentos. Los textareas comparten `name=mensajes`;
      su orden en el DOM es exactamente el orden que recibe FastAPI. */
+  var filasOriginales = new WeakMap();
   function renumerarMensajes(editor) {
     if (!editor) return;
     editor.querySelectorAll("[data-lista-mensajes] .editor-mensaje").forEach(function (fila, i) {
       var numero = fila.querySelector(".numero-mensaje");
       if (numero) numero.textContent = String(i + 1);
+      fila.querySelector("textarea").setAttribute("aria-label", "Mensaje " + (i + 1));
+      fila.querySelector("[data-mensaje-subir]").disabled = !fila.previousElementSibling;
+      fila.querySelector("[data-mensaje-bajar]").disabled = !fila.nextElementSibling;
     });
   }
 
@@ -567,6 +745,8 @@
     var editor = boton.closest("[data-editor-mensajes]");
     var lista = editor && editor.querySelector("[data-lista-mensajes]");
     if (!lista) return;
+    if (!filasOriginales.has(lista)) filasOriginales.set(lista, Array.from(lista.children));
+    formulariosModificados.add(editor);
     if (boton.hasAttribute("data-mensaje-agregar")) {
       var fila = document.createElement("div");
       fila.className = "editor-mensaje";
@@ -595,35 +775,84 @@
         <textarea data-contador="2000"> pinta debajo cuántos lleva y se pone en
         rojo al pasarse. El límite se aplica igual en el servidor: esto solo
         evita escribir de más para enterarte al guardar. */
-  document.querySelectorAll("[data-contador]").forEach(function (campo) {
-    var limite = parseInt(campo.getAttribute("data-contador"), 10);
-    var salida = document.createElement("p");
-    salida.className = "contador";
-    campo.insertAdjacentElement("afterend", salida);
+  function iniciarContadores(raiz) {
+    raiz.querySelectorAll("[data-contador]").forEach(function (campo) {
+      if (campo.dataset.contadorActivo) return;
+      campo.dataset.contadorActivo = "1";
+      var limite = Number(campo.dataset.contador);
+      var salida = document.createElement("p");
+      salida.className = "contador";
+      campo.after(salida);
+      function pintar() {
+        salida.textContent = campo.value.length + " / " + limite;
+        salida.classList.toggle("pasado", campo.value.length > limite);
+      }
+      campo.addEventListener("input", pintar);
+      pintar();
+    });
+  }
+  iniciarContadores(document);
 
-    function pintar() {
-      salida.textContent = campo.value.trim().length + " / " + limite;
-      salida.classList.toggle("pasado", campo.value.trim().length > limite);
+  function prepararEditores(raiz) {
+    raiz.querySelectorAll("[data-editor-mensajes]").forEach(renumerarMensajes);
+    var editores = Array.from(raiz.querySelectorAll("dialog.editor-panel"));
+    if (raiz.closest) {
+      var exterior = raiz.closest("dialog.editor-panel");
+      if (exterior) {
+        editores.push(exterior);
+        if (raiz.parentNode === exterior) raiz.setAttribute("data-editor-contenido", "");
+      }
     }
+    editores.forEach(function (editor) {
+      editor.querySelectorAll("form").forEach(function (form, indice) {
+        if (form.closest("dialog") !== editor || form.matches("[data-configuracion-mensajes]")) return;
+        var pie = form.querySelector(".pie-dialogo-prompt") || Array.from(form.children).find(function (nodo) {
+          return nodo.matches(".linea") && nodo.querySelector(".primario");
+        });
+        if (!pie || pie.querySelector("input, select, textarea")) return;
+        pie.classList.add("pie-editor", "pie-editor-local");
+        if (!editor.querySelector(".dialogo-secciones")) {
+          form.id ||= editor.id + "-formulario-" + indice;
+          pie.querySelectorAll("button:not([type=button])").forEach(function (boton) {
+            boton.setAttribute("form", form.id);
+          });
+          var cuerpo = pie.closest(".cuerpo");
+          if (cuerpo && cuerpo !== form) {
+            var contenedorPie = editor.querySelector(":scope > [data-editor-contenido]") || editor;
+            contenedorPie.append(pie);
+            cuerpo.classList.add("cuerpo-con-pie");
+          }
+        }
+      });
+    });
+  }
+  prepararEditores(document);
 
-    campo.addEventListener("input", pintar);
-    pintar();
-  });
-
-  // Un clic en el fondo oscuro (fuera del contenido) también cierra. Se escucha
-  // en el documento y no ventana por ventana porque algunas se inyectan después
-  // (la confirmación de borrar vive dentro del hilo que se carga por fetch), y
-  // esas nunca habrían pasado por un bucle hecho al cargar la página.
   document.addEventListener("click", function (e) {
-    if (e.target.tagName === "DIALOG") e.target.close();
+    document.querySelectorAll(".opciones[open]").forEach(function (opciones) {
+      if (!opciones.contains(e.target) || e.target.closest(".opciones-lista [data-abre]")) opciones.open = false;
+    });
   });
 
   document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape") return;
-    var menu = document.querySelector("[data-menu] .menu");
-    if (menu) menu.hidden = true;
-    document.body.classList.remove("lateral-abierto");
-    pintarVelo();
+    if (e.key !== "Escape" || document.querySelector("dialog[open]")) return;
+    var opciones = e.target.closest(".opciones[open]");
+    if (opciones) {
+      opciones.open = false;
+      opciones.querySelector("summary").focus();
+      return;
+    }
+    var menu = document.querySelector("[data-menu] .menu:not([hidden])");
+    if (menu) {
+      menu.hidden = true;
+      var boton = document.querySelector("[data-abre-menu]");
+      boton.setAttribute("aria-expanded", "false");
+      boton.focus();
+    } else if (document.body.classList.contains("lateral-abierto")) {
+      document.body.classList.remove("lateral-abierto");
+      pintarVelo();
+      botonLateral.focus();
+    }
   });
 
   /* 7. Categorías dentro de una ventana flotante.
@@ -642,8 +871,11 @@
 
     contenedor.querySelectorAll("[data-pestana]").forEach(function (otro) {
       otro.classList.toggle("activo", otro === boton);
+      otro.setAttribute("aria-pressed", String(otro === boton));
     });
     var destino = boton.getAttribute("data-pestana");
+    var seccion = boton.closest("form")?.elements.seccion;
+    if (seccion) seccion.value = destino;
     contenedor.querySelectorAll("[data-panel]").forEach(function (panel) {
       panel.hidden = panel.id !== destino;
     });
@@ -680,7 +912,9 @@
   document.querySelectorAll("[data-configuracion-mensajes]").forEach(function (formulario) {
     function mostrarCampo(campo) {
       var panel = campo && campo.closest("[data-panel]");
-      var boton = formulario.querySelector('[data-pestana="' + (panel ? panel.id : "cfg-publicidad") + '"]');
+      var seccion = panel ? panel.id : formulario.elements.seccion.value;
+      var boton = formulario.querySelector('[data-pestana="' + CSS.escape(seccion) + '"]') ||
+        formulario.querySelector("[data-pestana]");
       if (boton) boton.click();
     }
     mostrarCampo(formulario.querySelector('[aria-invalid="true"]'));
@@ -702,31 +936,78 @@
 
         No hay estado ni plantillas aquí: el HTML lo arma Jinja, igual que en la
         página completa. Este bloque solo decide QUÉ pedir y DÓNDE ponerlo. */
+  var cargasDeHilo = new WeakMap();
+  var borradores = new Map();
+  var respuestasPendientes = new Set();
+
   function traerA(url, destino, opciones) {
     if (!destino) return;
-    fetch(url, { headers: { "X-Fragmento": "1" } })
-      .then(function (r) { return r.ok ? r.text() : null; })
+    var contenedor = destino.closest("[data-conv-inicio]");
+    var clave = contenedor.dataset.convActiva;
+    var anterior = cargasDeHilo.get(destino);
+    if (anterior) anterior.abort();
+    var solicitud = new AbortController();
+    cargasDeHilo.set(destino, solicitud);
+    var cambiar = destino.dataset.hilo !== clave;
+    if (cambiar) {
+      destino.innerHTML = '<p class="vacio" role="status">Cargando conversación…</p>';
+      delete destino.dataset.hilo;
+    }
+    destino.setAttribute("aria-busy", "true");
+    fetch(url, { headers: { "X-Fragmento": "1" }, signal: solicitud.signal })
+      .then(function (r) {
+        if (!r.ok) throw new Error();
+        return r.text();
+      })
       .then(function (html) {
-        if (html === null) {
-          destino.innerHTML = '<p class="vacio">No se pudo cargar.</p>';
+        if (solicitud.signal.aborted || contenedor.dataset.convActiva !== clave) return;
+        if (!cambiar && destino.dataset.hilo === clave) {
+          var documento = new DOMParser().parseFromString(html, "text/html");
+          var estados = documento.querySelector(".estados-chat");
+          var actuales = destino.querySelector(".estados-chat");
+          if (estados && actuales && (opciones?.actualizarEstado ||
+              (!actuales.contains(document.activeElement) && !actuales.querySelector("[open]")))) {
+            actuales.replaceWith(estados);
+            if (opciones?.actualizarEstado) estados.querySelector("summary")?.focus();
+          }
           return;
         }
+        var nuevo = new DOMParser().parseFromString(html, "text/html");
+        if (nuevo.querySelector("[data-conversacion]")?.dataset.conversacion !== clave) throw new Error();
         destino.innerHTML = html;
+        destino.dataset.hilo = clave;
+        var campo = destino.querySelector("[data-conv-responder] textarea");
+        if (campo) {
+          campo.value = borradores.get(clave) || "";
+          campo.form.querySelector("[type=submit]").disabled = respuestasPendientes.has(clave);
+        }
         var desplazador = destino.querySelector("[data-mensajes-scroll]");
-        if (desplazador && (!opciones || opciones.alFinal !== false)) {
-          requestAnimationFrame(function () {
-            desplazador.scrollTop = desplazador.scrollHeight;
-            ocultarAvisoNuevos(desplazador);
-          });
+        if (desplazador) desplazador.scrollTop = desplazador.scrollHeight;
+        if (opciones && opciones.enfocar) {
+          var encabezado = destino.querySelector(".identidad-chat strong");
+          if (encabezado) encabezado.focus({ preventScroll: true });
         }
       })
       .catch(function () {
-        destino.innerHTML = '<p class="vacio">No se pudo cargar.</p>';
+        if (solicitud.signal.aborted || contenedor.dataset.convActiva !== clave || !cambiar) return;
+        destino.innerHTML = '<div class="vacio" role="alert">No se pudo cargar la conversación. <button type="button" data-reintenta-hilo>Reintentar</button></div>';
+        destino.querySelector("button").addEventListener("click", function () {
+          traerA(url, destino, opciones);
+        });
+      })
+      .finally(function () {
+        if (cargasDeHilo.get(destino) === solicitud) destino.removeAttribute("aria-busy");
       });
   }
 
+  document.addEventListener("input", function (e) {
+    var campo = e.target.closest("[data-conv-responder] textarea");
+    if (campo) borradores.set(campo.closest("[data-conv-detalle]").dataset.hilo, campo.value);
+  });
+
   function terminarCargaLista(contenedor, panel) {
     delete panel.dataset.enVuelo;
+    panel.removeAttribute("aria-busy");
     if (panel.dataset.consultaPendiente !== undefined) {
       var consulta = panel.dataset.consultaPendiente;
       delete panel.dataset.consultaPendiente;
@@ -766,6 +1047,7 @@
     var campo = panel.querySelector("[data-conv-buscar] input[name=q]");
     if (!filtrar) consulta = panel.dataset.consulta || "";
     panel.dataset.enVuelo = "1";
+    panel.setAttribute("aria-busy", "true");
     var listaAnterior = panel.querySelector("[data-conv-lista-scroll]");
     var items = panel.querySelectorAll("[data-conv-hasta]");
     var url = base + "?q=" + encodeURIComponent(consulta);
@@ -790,10 +1072,16 @@
           });
         }
         var borrador = campo ? campo.value : consulta;
+        var retomarCampo = campo && document.activeElement === campo;
+        var rango = retomarCampo ? [campo.selectionStart, campo.selectionEnd] : null;
         panel.innerHTML = html;
         panel.dataset.consulta = consulta;
         var campoNuevo = panel.querySelector("[data-conv-buscar] input[name=q]");
         if (!filtrar && campoNuevo) campoNuevo.value = borrador;
+        if (retomarCampo && campoNuevo && !campoNuevo.closest("[inert]")) {
+          campoNuevo.focus({ preventScroll: true });
+          if (rango[0] !== null) campoNuevo.setSelectionRange(rango[0], rango[1]);
+        }
         var listaNueva = panel.querySelector("[data-conv-lista-scroll]");
         if (listaNueva) {
           listaNueva.scrollTop = filtrar ? 0 : desplazado;
@@ -808,10 +1096,9 @@
 
         var activa = contenedor.dataset.convActiva || "";
         panel.querySelectorAll("[data-conv]").forEach(function (item) {
-          item.classList.toggle(
-            "activo",
-            (item.getAttribute("data-conv-clave") || item.getAttribute("data-conv")) === activa
-          );
+          var seleccionado = item.dataset.convClave === activa;
+          item.classList.toggle("activo", seleccionado);
+          item.setAttribute("aria-pressed", String(seleccionado));
         });
         // Que un filtro no incluya el chat abierto no significa que fue borrado.
         // Solo la acción explícita de eliminar limpia el detalle.
@@ -854,7 +1141,7 @@
   // cerrada.
   document.querySelectorAll("[data-conv-inicio]").forEach(function (dialogo) {
     if (dialogo.tagName !== "DIALOG") {
-      actualizarListaConversaciones(dialogo);
+      actualizarListaConversaciones(dialogo, new URL(location.href).searchParams.get("q") || "");
       return;
     }
     var observador = function () {
@@ -866,25 +1153,69 @@
     new MutationObserver(observador).observe(dialogo, { attributes: true, attributeFilter: ["open"] });
   });
 
-  document.addEventListener("click", function (e) {
-    var item = e.target.closest && e.target.closest("[data-conv]");
-    if (!item) return;
-    var dialogo = item.closest("[data-conv-inicio]");
-    if (!dialogo) return;
-    dialogo.querySelectorAll(".conv-item.activo").forEach(function (otro) {
-      otro.classList.remove("activo");
+  function seleccionarConversacion(contenedor, clave, url, enfocar) {
+    var detalle = contenedor.querySelector("[data-conv-detalle]");
+    contenedor.dataset.convActiva = clave;
+    contenedor.classList.toggle("chat-abierto", Boolean(clave));
+    contenedor.querySelectorAll("[data-conv]").forEach(function (item) {
+      var activa = item.dataset.convClave === clave;
+      item.classList.toggle("activo", activa);
+      item.setAttribute("aria-pressed", String(activa));
     });
-    item.classList.add("activo");
-    dialogo.dataset.convActiva = item.getAttribute("data-conv-clave") || item.getAttribute("data-conv");
-    dialogo.classList.add("chat-abierto");
-    traerA(item.getAttribute("data-conv"), dialogo.querySelector("[data-conv-detalle]"));
-  });
+    if (clave) {
+      traerA(url, detalle, { enfocar: enfocar });
+      return;
+    }
+    var solicitud = cargasDeHilo.get(detalle);
+    if (solicitud) solicitud.abort();
+    delete detalle.dataset.hilo;
+    detalle.removeAttribute("aria-busy");
+    detalle.innerHTML = '<p class="vacio">Selecciona una conversación</p>';
+    if (enfocar) contenedor.querySelector(".conv-lista input")?.focus({ preventScroll: true });
+  }
+
+  function navegarConversacion(contenedor, clave, remplazar) {
+    var url = new URL(location.href);
+    if (clave) url.searchParams.set("chat", clave);
+    else url.searchParams.delete("chat");
+    if (url.href !== location.href) history[remplazar ? "replaceState" : "pushState"](null, "", url);
+    abrirChatDeURL(contenedor, true);
+  }
+
+  function abrirChatDeURL(contenedor, enfocar) {
+    var clave = new URL(location.href).searchParams.get("chat") || "";
+    var separador = clave.indexOf(":");
+    var canal = clave.slice(0, separador);
+    var id = clave.slice(separador + 1);
+    var url = (canal === "whatsapp" || canal === "telegram") && id
+      ? "/conversaciones/" + canal + "/" + encodeURIComponent(id) + "?fragmento=1"
+      : "";
+    seleccionarConversacion(contenedor, url ? clave : "", url, enfocar);
+  }
+
+  var paginaConversaciones = document.querySelector(".conversaciones-pagina");
+  if (paginaConversaciones) {
+    abrirChatDeURL(paginaConversaciones, false);
+    window.addEventListener("popstate", function () {
+      var parametros = new URL(location.href).searchParams;
+      var clave = parametros.get("chat") || "";
+      var consulta = parametros.get("q") || "";
+      var panel = paginaConversaciones.querySelector("[data-conv-panel]");
+      if (consulta !== (panel.dataset.consulta || "") || panel.dataset.enVuelo === "1") {
+        actualizarListaConversaciones(paginaConversaciones, consulta);
+      }
+      if (clave !== paginaConversaciones.dataset.convActiva) abrirChatDeURL(paginaConversaciones, true);
+    });
+  }
 
   document.addEventListener("click", function (e) {
-    var volver = e.target.closest && e.target.closest("[data-conv-volver]");
-    if (!volver) return;
-    var contenedor = volver.closest("[data-conv-inicio]");
-    if (contenedor) contenedor.classList.remove("chat-abierto");
+    var item = e.target.closest("[data-conv]");
+    if (item) {
+      var contenedor = item.closest("[data-conv-inicio]");
+      navegarConversacion(contenedor, item.dataset.convClave, false);
+    }
+    var volver = e.target.closest("[data-conv-volver]");
+    if (volver) navegarConversacion(volver.closest("[data-conv-inicio]"), "", false);
   });
 
   document.addEventListener("click", function (e) {
@@ -938,6 +1269,10 @@
     if (!form) return;
     e.preventDefault();
     var q = (form.querySelector("input[name=q]") || {}).value || "";
+    var url = new URL(location.href);
+    if (q) url.searchParams.set("q", q);
+    else url.searchParams.delete("q");
+    history.replaceState(history.state, "", url);
     actualizarListaConversaciones(form.closest("[data-conv-inicio]"), q);
   });
 
@@ -953,6 +1288,7 @@
       return;
     }
     panel.dataset.enVuelo = "1";
+    panel.setAttribute("aria-busy", "true");
     boton.dataset.enVuelo = "1";
     boton.textContent = "Cargando…";
     var url = contenedor.getAttribute("data-conv-inicio") +
@@ -978,7 +1314,8 @@
 
   document.addEventListener("click", function (e) {
     var boton = e.target.closest && e.target.closest("[data-reintenta-conversaciones]");
-    if (boton) actualizarListaConversaciones(boton.closest("[data-conv-inicio]"));
+    if (boton) actualizarListaConversaciones(boton.closest("[data-conv-inicio]"),
+      new URL(location.href).searchParams.get("q") || "");
   });
 
   // Bloquear y eliminar desde el hilo no recarga la página. Tras un bloqueo se
@@ -989,6 +1326,7 @@
     e.preventDefault();
     var contenedor = form.closest("[data-conv-inicio]");
     if (!contenedor || form.dataset.enVuelo === "1") return;
+    var clave = contenedor.dataset.convActiva;
     form.dataset.enVuelo = "1";
     fetch(form.action, {
       method: "POST",
@@ -999,15 +1337,16 @@
       .then(function (resultado) {
         if (!resultado.ok && !resultado.json.eliminada) throw new Error(resultado.json.error || "No se pudo guardar");
         if (form.getAttribute("data-conv-accion") === "eliminar") {
-          contenedor.dataset.convActiva = "";
-          contenedor.querySelector("[data-conv-detalle]").innerHTML =
-            '<p class="vacio">La conversación fue eliminada.</p>';
+          borradores.delete(clave);
+          if (contenedor.dataset.convActiva === clave) navegarConversacion(contenedor, "", true);
           actualizarListaConversaciones(contenedor);
           return;
         }
         var activa = contenedor.dataset.convActiva;
         var item = activa && contenedor.querySelector('[data-conv-clave="' + CSS.escape(activa) + '"]');
-        if (item) traerA(item.getAttribute("data-conv"), contenedor.querySelector("[data-conv-detalle]"));
+        if (item && activa === clave) {
+          traerA(item.getAttribute("data-conv"), contenedor.querySelector("[data-conv-detalle]"), { actualizarEstado: true });
+        }
       })
       .catch(function () {
         form.insertAdjacentHTML("beforebegin", '<p class="mensaje error">No se pudo guardar. Inténtalo otra vez.</p>');
@@ -1021,8 +1360,15 @@
     var form = e.target.closest && e.target.closest("[data-conv-responder]");
     if (!form) return;
     e.preventDefault();
-    if (form.dataset.enVuelo === "1") return;
+    var contenedor = form.closest("[data-conv-inicio]");
+    var clave = contenedor.dataset.convActiva;
+    if (respuestasPendientes.has(clave) || form.closest("[data-conv-detalle]").dataset.hilo !== clave) return;
+    respuestasPendientes.add(clave);
+    var campo = form.querySelector("textarea");
+    var texto = campo.value;
+    var boton = form.querySelector("[type=submit]");
     form.dataset.enVuelo = "1";
+    boton.disabled = true;
     form.querySelectorAll(".mensaje.error").forEach(function (n) { n.remove(); });
 
     fetch(form.action, {
@@ -1033,7 +1379,9 @@
       .then(function (r) { return r.json().then(function (j) { return { ok: r.ok, json: j }; }); })
       .then(function (resultado) {
         if (!resultado.ok) throw new Error(resultado.json.error || "No se pudo enviar");
-        form.querySelector("textarea[name=texto]").value = "";
+        if (borradores.get(clave) === texto) borradores.delete(clave);
+        var activo = contenedor.querySelector("[data-conv-responder] textarea");
+        if (contenedor.dataset.convActiva === clave && activo && activo.value === texto) activo.value = "";
         var hilo = form.closest("[data-estructura-chat]");
         var cabecera = hilo && hilo.querySelector(".cabecera-chat");
         if (cabecera && !cabecera.querySelector("[data-pausa-ia]")) {
@@ -1047,12 +1395,24 @@
         actualizarListasConversaciones();
       })
       .catch(function (error) {
-        form.insertAdjacentHTML(
-          "afterbegin",
-          '<p class="mensaje error">' + String(error.message || "No se pudo enviar") + '</p>'
-        );
+        var aviso = document.createElement("p");
+        aviso.className = "mensaje error";
+        aviso.setAttribute("role", "alert");
+        aviso.textContent = error.message || "No se pudo enviar";
+        var formularioActual = contenedor.dataset.convActiva === clave &&
+          contenedor.querySelector("[data-conv-responder]");
+        if (formularioActual) formularioActual.prepend(aviso);
+        else mostrarAviso(aviso.textContent, true);
       })
-      .then(function () { delete form.dataset.enVuelo; });
+      .finally(function () {
+        delete form.dataset.enVuelo;
+        respuestasPendientes.delete(clave);
+        boton.disabled = false;
+        if (contenedor.dataset.convActiva === clave) {
+          var activo = contenedor.querySelector("[data-conv-responder] [type=submit]");
+          if (activo) activo.disabled = false;
+        }
+      });
   });
 
   // Configuración del proyecto: no viaja en cada página; se carga al abrir y
@@ -1155,4 +1515,229 @@
     if (testigo && testigo._observadorRegistros) testigo._observadorRegistros.disconnect();
     cargarSiguienteRegistro(testigo);
   });
+  document.addEventListener("submit", function (evento) {
+    var form = evento.target.closest("[data-confirmar]");
+    if (!form) return;
+    evento.preventDefault();
+    var confirmar = document.getElementById("confirmar-operacion");
+    confirmar.querySelector("h2").textContent = form.dataset.confirmar;
+    var impacto = confirmar.querySelector("[data-impacto]");
+    impacto.textContent = form.dataset.impacto || "";
+    impacto.hidden = !impacto.textContent;
+    var aplicar = confirmar.querySelector("[data-aceptar]");
+    aplicar.textContent = evento.submitter.textContent.trim();
+    aplicar.disabled = false;
+    aplicar.onclick = function () {
+      aplicar.disabled = true;
+      HTMLFormElement.prototype.submit.call(form);
+    };
+    abrirDialogo(confirmar, evento.submitter);
+  });
+
+  var registrarEnvio = document.querySelector("[data-envio]");
+  if (registrarEnvio) {
+    var confirmacion = document.getElementById("confirmar-envio");
+    var accionEnvio = confirmacion.querySelector("[data-confirmar-envio]");
+    var errorEnvio = confirmacion.querySelector("[data-error-envio]");
+    var detalleEnvio = confirmacion.querySelector("[data-detalle-envio]");
+    var salidaDestinos = registrarEnvio.querySelector("[data-resumen-destinos]");
+    var fechaEnvio = registrarEnvio.elements.empieza_en;
+    var consultaDestinos;
+    var esperaDestinos;
+    var enviando = false;
+
+    function mostrarFecha() {
+      var programado = registrarEnvio.elements.momento.value === "programar";
+      registrarEnvio.querySelector("[data-fecha-envio]").hidden = !programado;
+      fechaEnvio.disabled = !programado;
+      fechaEnvio.required = programado;
+      accionEnvio.textContent = programado ? "Programar envío" : "Enviar ahora";
+    }
+
+    function contarDestinos() {
+      consultaDestinos?.abort();
+      var solicitud = new AbortController();
+      consultaDestinos = solicitud;
+      var datos = new FormData();
+      datos.set("destinos", registrarEnvio.elements.destinos.value);
+      datos.set("csrf", registrarEnvio.elements.csrf.value);
+      return fetch("/enviar/destinatarios", { method: "POST", body: datos, signal: solicitud.signal })
+        .then(function (respuesta) {
+          if (!respuesta.ok || respuesta.redirected) throw new Error();
+          return respuesta.json();
+        });
+    }
+
+    function textoDestinos(datos) {
+      function cantidad(n, nombre) {
+        return n + " " + nombre + (n === 1 ? "" : "s");
+      }
+      return [cantidad(datos.validos, "válido"), cantidad(datos.repetidos, "repetido"),
+              cantidad(datos.rechazados, "inválido")].join(" · ");
+    }
+
+    mostrarFecha();
+    registrarEnvio.elements.momento.addEventListener("change", mostrarFecha);
+    registrarEnvio.elements.destinos.addEventListener("input", function () {
+      clearTimeout(esperaDestinos);
+      consultaDestinos?.abort();
+      salidaDestinos.textContent = "";
+      if (!registrarEnvio.elements.destinos.value.trim()) return;
+      esperaDestinos = setTimeout(function () {
+        contarDestinos().then(function (datos) {
+          salidaDestinos.textContent = textoDestinos(datos);
+        }).catch(function (error) {
+          if (error.name !== "AbortError") salidaDestinos.textContent = "Validación no disponible";
+        });
+      }, 350);
+    });
+
+    registrarEnvio.addEventListener("submit", function (evento) {
+      evento.preventDefault();
+      if (enviando) return;
+      clearTimeout(esperaDestinos);
+      detalleEnvio.replaceChildren();
+      accionEnvio.disabled = true;
+      errorEnvio.hidden = true;
+      abrirDialogo(confirmacion, evento.submitter);
+      detalleEnvio.textContent = "Validando destinatarios…";
+      contarDestinos().then(function (datos) {
+        if (!confirmacion.open) return;
+        detalleEnvio.replaceChildren();
+        [
+          ["Mensaje", registrarEnvio.elements.referencia_id.selectedOptions[0].textContent.trim()],
+          ["Canal", registrarEnvio.elements.canal.selectedOptions[0].textContent.trim()],
+          ["Destinatarios", textoDestinos(datos)],
+          ["Inicio", fechaEnvio.disabled ? "Ahora" : fechaEnvio.value.replace("T", " · ")]
+        ].forEach(function (par) {
+          var fila = document.createElement("div");
+          fila.className = "dato";
+          var etiqueta = document.createElement("dt");
+          etiqueta.textContent = par[0];
+          var valor = document.createElement("dd");
+          valor.textContent = par[1];
+          fila.append(etiqueta, valor);
+          detalleEnvio.append(fila);
+        });
+        if (!datos.validos) {
+          errorEnvio.hidden = false;
+          errorEnvio.textContent = "Añade al menos un número válido.";
+        } else accionEnvio.disabled = false;
+      }).catch(function (error) {
+        if (error.name === "AbortError" || !confirmacion.open) return;
+        detalleEnvio.replaceChildren();
+        errorEnvio.hidden = false;
+        errorEnvio.textContent = "No se pudieron validar los números. Vuelve a intentarlo.";
+      });
+    });
+    confirmacion.addEventListener("close", function () { consultaDestinos?.abort(); });
+    accionEnvio.addEventListener("click", function () {
+      if (enviando || accionEnvio.disabled) return;
+      enviando = true;
+      accionEnvio.disabled = true;
+      HTMLFormElement.prototype.submit.call(registrarEnvio);
+    });
+  }
+
+  var filtrosEnvio = document.querySelector("[data-filtros-envios]");
+  if (filtrosEnvio) {
+    var seccionEnvios = document.querySelector('[data-refrescar="/envios/sesiones"]');
+    var urlEnvios = new URL(location.href);
+    var filtrosDisponibles = Array.from(filtrosEnvio.querySelectorAll("[data-filtro-envio]"));
+    var filtroActual = urlEnvios.searchParams.get("estado") || "todos";
+    if (!filtrosDisponibles.some(function (boton) { return boton.dataset.filtroEnvio === filtroActual; })) filtroActual = "todos";
+
+    function filtrarEnvios() {
+      filtrosDisponibles.forEach(function (boton) {
+        boton.setAttribute("aria-pressed", String(boton.dataset.filtroEnvio === filtroActual));
+      });
+      var sesiones = Array.from(seccionEnvios.querySelectorAll("[data-sesion-estado]"));
+      sesiones.forEach(function (sesion) {
+        sesion.hidden = filtroActual !== "todos" && (filtroActual === "errores" ?
+          Number(sesion.dataset.errores) === 0 : sesion.dataset.sesionEstado !== filtroActual);
+        sesion.classList.toggle("sesion-enfocada", location.hash === "#" + sesion.id);
+      });
+      var vacio = document.querySelector("[data-envios-sin-resultados]");
+      if (vacio) vacio.hidden = !(sesiones.length && sesiones.every(function (sesion) { return sesion.hidden; }));
+    }
+
+    filtrosEnvio.addEventListener("click", function (evento) {
+      var boton = evento.target.closest("[data-filtro-envio]");
+      if (!boton) return;
+      filtroActual = boton.dataset.filtroEnvio;
+      urlEnvios.searchParams.set("estado", filtroActual);
+      history.replaceState(null, "", urlEnvios);
+      filtrarEnvios();
+    });
+    new MutationObserver(filtrarEnvios).observe(seccionEnvios, { childList: true });
+    filtrarEnvios();
+    var loteAbierto = urlEnvios.searchParams.get("lote");
+    if (loteAbierto && /^\d+$/.test(loteAbierto)) {
+      var disparador = seccionEnvios.querySelector('[data-abre="destinos-' + loteAbierto + '"]');
+      if (disparador) {
+        abrirDesde(disparador, disparador);
+        var destino = urlEnvios.searchParams.get("fallidos") === "1" ? "?fallidos=1" : "";
+        cargarFragmento(disparador, disparador.dataset.carga + destino);
+      }
+    }
+  }
+
+  document.querySelectorAll("[data-busca-catalogo]").forEach(function (barra) {
+    var lista = document.querySelector("[data-resultados]");
+    var buscador = barra.querySelector("input");
+    var selector = barra.querySelector("select");
+    var ubicacionCatalogo = new URL(location.href);
+    buscador.value = ubicacionCatalogo.searchParams.get("q") || "";
+    if (selector && ubicacionCatalogo.searchParams.has("estado")) {
+      var estado = ubicacionCatalogo.searchParams.get("estado");
+      if (Array.from(selector.options).some(function (opcion) { return opcion.value === estado; })) {
+        selector.value = estado;
+      }
+    }
+    var entradas = Array.from(lista.querySelectorAll("[data-catalogo-item]"));
+    var vacio = document.querySelector("[data-catalogo-vacio]");
+    function normalizar(valor) {
+      return valor.normalize("NFD").replace(/\p{M}/gu, "").toLocaleLowerCase("es");
+    }
+    lista.querySelectorAll(".desplegar-categoria").forEach(function (boton) {
+      boton.addEventListener("click", function () {
+        var grupo = document.getElementById(boton.getAttribute("aria-controls"));
+        grupo.hidden = !grupo.hidden;
+        boton.setAttribute("aria-expanded", String(!grupo.hidden));
+      });
+    });
+    function filtrar() {
+      var texto = normalizar(buscador.value.trim());
+      entradas.forEach(function (entrada) {
+        entrada.hidden = (texto && !normalizar(entrada.textContent).includes(texto)) ||
+          (selector && selector.value && !entrada.dataset.catalogoItem.split(" ").includes(selector.value));
+      });
+      if (vacio) vacio.hidden = !entradas.length || entradas.some(function (entrada) { return !entrada.hidden; });
+      lista.querySelectorAll(".categoria-fragmentos").forEach(function (grupo) {
+        var filas = Array.from(grupo.querySelectorAll("[data-catalogo-item]"));
+        grupo.hidden = Boolean(texto && filas.every(function (fila) { return fila.hidden; }));
+        var boton = grupo.querySelector(".desplegar-categoria");
+        if (texto && !grupo.hidden && boton?.getAttribute("aria-expanded") === "false") boton.click();
+      });
+    }
+    function conservarFiltros() {
+      var url = new URL(location.href);
+      if (buscador.value.trim()) url.searchParams.set("q", buscador.value.trim());
+      else url.searchParams.delete("q");
+      if (selector?.value) url.searchParams.set("estado", selector.value);
+      else url.searchParams.delete("estado");
+      if (url.href !== location.href) history.replaceState(history.state, "", url);
+      filtrar();
+    }
+    barra.addEventListener("input", conservarFiltros);
+    barra.addEventListener("submit", function (evento) { evento.preventDefault(); conservarFiltros(); });
+    barra.querySelector("[data-limpiar-catalogo]").addEventListener("click", function () {
+      buscador.value = "";
+      if (selector) selector.value = "";
+      conservarFiltros();
+      buscador.focus();
+    });
+    filtrar();
+  });
+
 })();

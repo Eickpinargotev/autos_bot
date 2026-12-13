@@ -2,16 +2,17 @@
 
 <div class="sesiones">
   {% for l in lotes %}
-  <article class="sesion {{ l.estado | replace(' ', '-') }}" id="lote-{{ l.id }}">
+  <article data-sesion-estado="{{ 'programado' if l.inicio_pendiente and l.estado == 'en curso' else 'en-curso' if l.estado == 'en curso' else 'cerrado' }}" data-errores="{{ l.errores or 0 }}" class="sesion {{ l.estado | replace(' ', '-') }}" id="lote-{{ l.id }}">
     <div class="sesion-cabecera">
       <span class="clave">{{ l.etiqueta or '(sin nombre)' }}</span>
       <span class="sub" style="margin:0">
         {{ l.canal }} · {{ l.total }} número{{ '' if l.total == 1 else 's' }} ·
         {{ l.creado_en | fecha }}
-        {% if l.programada %}· empieza {{ l.empieza_en | fecha }}{% endif %}
+        {% if l.programada or l.inicio_pendiente %}· Inicio {{ l.empieza_en | fecha }}{% endif %}
       </span>
       <span style="flex:1"></span>
-      {% if l.estado == 'en curso' %}<span class="pastilla">en curso</span>
+      {% if l.inicio_pendiente and l.estado == 'en curso' %}<span class="pastilla alerta">Programado</span>
+      {% elif l.estado == 'en curso' %}<span class="pastilla">En curso</span>
       {% elif l.estado == 'cancelada' %}<span class="pastilla alerta">cancelada</span>
       {% elif l.errores %}<span class="pastilla error">terminada con fallos</span>
       {% else %}<span class="pastilla ok">terminada</span>{% endif %}
@@ -20,7 +21,7 @@
     {# La barra dice cuánto va HECHO (enviado o fallado), no cuánto salió bien:
        lo que se está esperando es que la tanda termine. #}
     <div class="barra" role="progressbar" aria-valuenow="{{ l.porcentaje }}"
-         aria-valuemin="0" aria-valuemax="100">
+         aria-label="Progreso del envío" aria-valuemin="0" aria-valuemax="100">
       <span class="barra-relleno" style="width:{{ l.porcentaje }}%"></span>
     </div>
 
@@ -33,13 +34,10 @@
       <span style="flex:1"></span>
 
       <button class="mini" data-abre="destinos-{{ l.id }}"
-              data-carga="/envios/{{ l.id }}/destinos" data-carga-en="cuerpo-{{ l.id }}">Ver</button>
+              data-carga="/envios/{{ l.id }}/destinos" data-carga-en="cuerpo-{{ l.id }}">Ver destinatarios</button>
 
       {% if l.estado == 'en curso' %}
-      <form method="post" action="/envios/{{ l.id }}/cancelar">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="mini peligro">Cancelar</button>
-      </form>
+      <button class="mini peligro" type="button" data-abre="cancelar-lote-{{ l.id }}">Cancelar envío</button>
       {% else %}
       <button class="icono-accion peligro" data-abre="borrar-lote-{{ l.id }}"
               title="Quitar del historial" aria-label="Quitar del historial">✕</button>
@@ -49,7 +47,7 @@
 
   {# El detalle se pide al abrir la ventana, no al pintar la lista: con veinte
      sesiones serían veinte consultas por cada refresco de la barra. #}
-  <dialog class="flotante ancha" id="destinos-{{ l.id }}">
+  <dialog class="flotante editor-panel ancha" id="destinos-{{ l.id }}">
     <div class="cabecera">
       <h2>{{ l.etiqueta }} · {{ l.total }} número{{ '' if l.total == 1 else 's' }}</h2>
       <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
@@ -58,6 +56,18 @@
       <p class="sub">Cargando…</p>
     </div>
   </dialog>
+
+  {% if l.estado == 'en curso' %}
+  <dialog class="flotante" id="cancelar-lote-{{ l.id }}">
+    <div class="cabecera"><h2>¿Cancelar «{{ l.etiqueta }}»?</h2></div>
+    <div class="cuerpo">Se detendrán los envíos pendientes.</div>
+    <form method="post" action="/envios/{{ l.id }}/cancelar" class="pie-editor">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="button" data-cierra>Volver</button>
+      <button class="primario peligro">Cancelar envío</button>
+    </form>
+  </dialog>
+  {% endif %}
 
   {% if l.estado != 'en curso' %}
   <dialog class="flotante" id="borrar-lote-{{ l.id }}">
@@ -73,7 +83,7 @@
       <form method="post" action="/envios/{{ l.id }}/eliminar" class="linea" style="justify-content:flex-end">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <button class="mini" type="button" data-cierra>Cancelar</button>
-        <button class="primario">Sí, quitar</button>
+        <button class="primario peligro">Quitar</button>
       </form>
     </div>
   </dialog>

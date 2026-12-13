@@ -317,6 +317,31 @@ def test_sin_ningun_numero_valido_no_se_crea_nada(sesion_cliente):
     assert envios.listar_lotes() == []
 
 
+def test_la_revision_de_destinatarios_no_crea_una_sesion(sesion_cliente):
+    respuesta = sesion_cliente.post(
+        "/enviar/destinatarios",
+        data={"destinos": "+506 1111-0000,50611110000\n88888888", "csrf": token_csrf(sesion_cliente)},
+    )
+    assert respuesta.status_code == 200
+    assert respuesta.json() == {"validos": 1, "rechazados": 1, "repetidos": 1}
+    assert envios.listar_lotes() == []
+
+
+def test_un_envio_programado_sin_fecha_conserva_los_destinatarios(sesion_cliente):
+    plantilla = _mensaje()
+    respuesta = sesion_cliente.post(
+        "/enviar",
+        data={
+            "categoria": "mensaje", "referencia_id": plantilla["id"], "canal": "whatsapp",
+            "destinos": "50611110000", "momento": "programar", "csrf": token_csrf(sesion_cliente),
+        },
+    )
+    assert respuesta.status_code == 422
+    assert "50611110000" in respuesta.text
+    assert "Selecciona la fecha y la hora del envío." in respuesta.text
+    assert envios.listar_lotes() == []
+
+
 def test_se_puede_programar_para_mas_tarde(sesion_cliente):
     plantilla = _mensaje()
     dentro_de_un_rato = (datetime.now() + timedelta(hours=3)).strftime("%Y-%m-%dT%H:%M")
@@ -418,6 +443,14 @@ def test_una_sesion_programada_espera_a_su_hora():
     )
 
     assert pool.consultar(_TOMAR) == []
+    assert envios.listar_lotes()[0]["inicio_pendiente"]
+    pool.ejecutar(
+        "UPDATE envios_lote SET creado_en = NOW() - INTERVAL '2 hours', "
+        "empieza_en = NOW() - INTERVAL '1 hour' WHERE id = %s",
+        (lote["id"],),
+    )
+    iniciada = envios.listar_lotes()[0]
+    assert iniciada["programada"] and not iniciada["inicio_pendiente"]
 
 
 def test_una_sesion_cancelada_no_manda_nada_mas():

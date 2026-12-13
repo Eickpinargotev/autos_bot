@@ -2,25 +2,35 @@
 {% block titulo %}Fragmentos de los agentes{% endblock %}
 
 {% block contenido %}
-<div class="titulo-con-acciones">
-  <div>
-    <h1>Fragmentos</h1>
-    <p class="sub" style="margin-bottom:0">
-      Son cadenas literales que los agentes envían usando referencias como
-      <code>QUEJA.Q1</code>. El identificador no cambia; cada edición crea una versión recuperable.
-    </p>
+<header class="titulo-con-acciones">
+  <h1>Fragmentos</h1>
+  <div class="acciones-cabecera">
+    <details class="opciones">
+      <summary class="boton" aria-label="Más opciones">{{ iconos.icono("mas") }}</summary>
+      <div class="opciones-lista">
+        <button type="button" data-abre="nueva-categoria">Nueva categoría</button>
+      </div>
+    </details>
+    <button type="button" class="primario" data-abre="elegir-categoria">Nuevo fragmento</button>
   </div>
-  <button class="boton primario mini" type="button" data-abre="nueva-categoria">Nueva categoría</button>
-</div>
-
+</header>
+<dialog class="flotante" id="elegir-categoria">
+  <div class="cabecera"><h2>Elegir categoría</h2><button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button></div>
+  <div class="cuerpo lista-acciones">
+    {% for categoria in categorias if categoria.activa %}
+    <button type="button" data-siguiente-dialogo="nuevo-fragmento-{{ categoria.id }}">{{ categoria.nombre }}</button>
+    {% else %}
+    <button type="button" data-siguiente-dialogo="nueva-categoria">Nueva categoría</button>
+    {% endfor %}
+  </div>
+</dialog>
 <dialog class="flotante" id="nueva-categoria">
   <div class="cabecera"><h2>Nueva categoría</h2><button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button></div>
   <div class="cuerpo">
     <form method="post" action="/agente/fragmentos/categorias">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label for="categoria-codigo">Código técnico</label>
+      <label for="categoria-codigo">Código técnico permanente</label>
       <input id="categoria-codigo" name="codigo" required pattern="[A-Za-z0-9_]+" placeholder="QUEJA" style="width:100%">
-      <p class="sub">Forma la primera parte de la referencia y queda fijo después de crearla.</p>
       <label for="categoria-nombre">Nombre visible</label>
       <input id="categoria-nombre" name="nombre" required placeholder="Quejas" style="width:100%">
       <div class="linea" style="justify-content:flex-end;margin-top:18px"><button type="button" class="mini" data-cierra>Cancelar</button><button class="primario">Crear</button></div>
@@ -28,37 +38,46 @@
   </div>
 </dialog>
 
-<div class="categorias-fragmentos">
+<form class="filtros" data-busca-catalogo>
+  <label class="solo-lector" for="buscar-catalogo">Buscar fragmento</label>
+  <input id="buscar-catalogo" type="search" placeholder="Buscar fragmento">
+
+  <button type="button" data-limpiar-catalogo>Limpiar</button>
+</form>
+<p class="vacio" data-catalogo-vacio hidden>Sin resultados</p>
+<div class="categorias-fragmentos" data-resultados>
 {% for categoria in categorias %}
   <section class="panel categoria-fragmentos {{ '' if categoria.activa else 'archivada' }}">
     <header class="categoria-fragmentos-cabecera">
       <div>
-        <div class="linea"><h2>{{ categoria.nombre }}</h2><code>{{ categoria.codigo }}</code>{% if not categoria.activa %}<span class="pastilla">Archivada</span>{% endif %}</div>
+        <div class="linea"><h2><button type="button" class="desplegar-categoria" aria-expanded="true"
+            aria-controls="grupo-{{ categoria.id }}">{{ categoria.nombre }}</button></h2><code>{{ categoria.codigo }}</code>{% if not categoria.activa %}<span class="pastilla">Archivada</span>{% endif %}</div>
         <p class="sub">{{ categoria.fragmentos | length }} fragmento{{ '' if categoria.fragmentos | length == 1 else 's' }}</p>
       </div>
       <div class="linea">
         {% if categoria.activa %}
         <button class="mini" type="button" data-abre="editar-categoria-{{ categoria.id }}">Editar categoría</button>
-        <button class="boton primario mini" type="button" data-abre="nuevo-fragmento-{{ categoria.id }}">Nuevo fragmento</button>
+        <button class="boton" type="button" data-abre="nuevo-fragmento-{{ categoria.id }}">Nuevo fragmento</button>
         {% else %}
         <form method="post" action="/agente/fragmentos/categorias/{{ categoria.id }}/estado"><input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="accion" value="reactivar"><button class="mini">Reactivar categoría</button></form>
         {% endif %}
       </div>
     </header>
 
-    <div class="lista-fragmentos">
+    <div class="lista-fragmentos" id="grupo-{{ categoria.id }}">
     {% for fragmento in categoria.fragmentos %}
-      <article class="fila-fragmento {{ '' if fragmento.activo and categoria.activa else 'archivada' }}"
-               data-abre="fragmento-{{ fragmento.id }}" data-carga="/agente/fragmentos/{{ fragmento.id }}/detalle" data-carga-en="fragmento-{{ fragmento.id }}-contenido" role="button" tabindex="0">
+      <article data-catalogo-item="" class="fila-fragmento {{ '' if fragmento.activo and categoria.activa else 'archivada' }}">
         <div>
-          <span class="credencial referencia-fragmento" data-copiar>{{ fragmento.fragment_id }}</span>
+          <span class="credencial referencia-fragmento">{{ fragmento.fragment_id }}</span>
+          <button type="button" class="mini" data-copiar="{{ fragmento.fragment_id }}" aria-label="Copiar referencia">Copiar</button>
           {% if fragmento.variante_de_id %}<span class="pastilla">Variante automática</span>{% endif %}
           <p>{{ fragmento.mensajes[0] | truncate(130) if fragmento.mensajes else 'Sin mensajes' }}</p>
         </div>
         <div class="meta-fragmento">
           <span>v{{ fragmento.version }}</span>
+          <button type="button" data-abre="fragmento-{{ fragmento.id }}" data-carga="/agente/fragmentos/{{ fragmento.id }}/detalle"
+                  data-carga-en="fragmento-{{ fragmento.id }}-contenido" class="mini">Editar</button>
           <span>{{ fragmento.mensajes | length }} mensaje{{ '' if fragmento.mensajes | length == 1 else 's' }}</span>
-          <span class="pastilla">Todos los agentes</span>
         </div>
       </article>
     {% else %}<p class="vacio">Todavía no hay fragmentos en esta categoría.</p>{% endfor %}
@@ -87,20 +106,20 @@
     </div>
   </dialog>
 
-  <dialog class="flotante ancha" id="nuevo-fragmento-{{ categoria.id }}">
-    <div class="cabecera"><div><h2>Nuevo fragmento en {{ categoria.codigo }}</h2><p class="sub">El identificador técnico quedará fijo.</p></div><button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button></div>
+  <dialog class="flotante editor-panel ancha" id="nuevo-fragmento-{{ categoria.id }}">
+    <div class="cabecera"><div><h2>Nuevo fragmento en {{ categoria.codigo }}</h2></div><button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button></div>
     <div class="cuerpo">
       <form method="post" action="/agente/fragmentos/categorias/{{ categoria.id }}/fragmentos" data-editor-mensajes>
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label for="codigo-fragmento-{{ categoria.id }}">Código</label>
         <div class="linea"><span class="credencial">{{ categoria.codigo }}.</span><input id="codigo-fragmento-{{ categoria.id }}" name="codigo" required pattern="[A-Za-z0-9_]+" placeholder="Q2" style="flex:1"></div>
-        <h3>Mensajes que salen, en orden</h3>
+        <h3>Secuencia de mensajes</h3>
         <div data-lista-mensajes><div class="editor-mensaje"><span class="numero-mensaje">1</span><textarea name="mensajes" rows="5" required></textarea><span class="controles-mensaje"><button type="button" class="mini" data-mensaje-subir aria-label="Subir">↑</button><button type="button" class="mini" data-mensaje-bajar aria-label="Bajar">↓</button><button type="button" class="mini" data-mensaje-quitar aria-label="Quitar">×</button></span></div></div>
         <button type="button" class="mini" data-mensaje-agregar>Añadir mensaje</button>
         <label for="reporte-nuevo-{{ categoria.id }}" style="margin-top:18px">Reporte al responder (opcional)</label>
         <textarea id="reporte-nuevo-{{ categoria.id }}" name="reporte" rows="3" style="width:100%"></textarea>
-        <p class="sub">Si tiene texto, la siguiente respuesta del cliente queda pendiente de revisión humana.</p>
-        <p class="sub">Disponible para todos los agentes.</p>
+
+
         <div class="linea" style="justify-content:flex-end;margin-top:18px"><button type="button" class="mini" data-cierra>Cancelar</button><button class="primario">Crear fragmento</button></div>
       </form>
     </div>
@@ -109,7 +128,7 @@
 </div>
 
 {% for categoria in categorias %}{% for fragmento in categoria.fragmentos %}
-<dialog class="flotante ancha editor-fragmento" id="fragmento-{{ fragmento.id }}" data-carga-inicial="/agente/fragmentos/{{ fragmento.id }}/detalle" data-carga-en="fragmento-{{ fragmento.id }}-contenido" {{ 'data-abrir-al-cargar' if abierto == fragmento.id }}>
+<dialog class="flotante editor-panel ancha editor-fragmento" id="fragmento-{{ fragmento.id }}" data-carga-inicial="/agente/fragmentos/{{ fragmento.id }}/detalle" data-carga-en="fragmento-{{ fragmento.id }}-contenido" {{ 'data-abrir-al-cargar' if abierto == fragmento.id }}>
   <div id="fragmento-{{ fragmento.id }}-contenido"><p class="sub">Cargando…</p></div>
 </dialog>
 {% endfor %}{% endfor %}

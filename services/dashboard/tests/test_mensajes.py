@@ -202,7 +202,7 @@ def test_la_lista_no_despliega_nada_y_cada_clave_abre_su_ventana(sesion_cliente)
     assert f'data-abre="msg-{plantilla["id"]}"' in cuerpo
     assert f'id="msg-{plantilla["id"]}"' in cuerpo
     # El acordeón se fue: ya no hay <details> en la lista.
-    assert "<details" not in cuerpo.split('<div class="msgs">', 1)[1].split("<dialog", 1)[0]
+    assert "<details" not in cuerpo.split('<div class="msgs" data-resultados>', 1)[1].split("<dialog", 1)[0]
     # Y no queda ningún campo «nombre» que rellenar.
     assert 'name="nombre"' not in cuerpo
 
@@ -328,6 +328,8 @@ def test_guarda_todos_los_tiempos_por_proyecto(sesion_cliente):
             "recordatorio_habilitado": "1",
             "recordatorio_cantidad": "2",
             "recordatorio_unidad": "horas",
+            "maximo_recordatorios": "4",
+            "seccion": "cfg-seguimiento",
             "publicidad_1_cantidad": "10",
             "publicidad_1_unidad": "minutos",
             "publicidad_2_cantidad": "2",
@@ -339,6 +341,9 @@ def test_guarda_todos_los_tiempos_por_proyecto(sesion_cliente):
     )
 
     assert respuesta.status_code == 303
+    assert "seccion=cfg-seguimiento" in respuesta.headers["location"]
+    from src.services import instrucciones
+    assert instrucciones.configuracion_recordatorios(1)["maximo_recordatorios"] == 4
     guardada = tiempos_mensajes.configuracion(1)
     assert guardada["intervalo_mensajes_segundos"] == 5
     assert guardada["publicidad_recordatorio_1_segundos"] == 600

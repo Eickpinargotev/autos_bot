@@ -16,27 +16,24 @@
     </p>
   </div>
   <div class="acciones-cabecera">
-    <a class="boton mini" href="/admin/negocios/{{ negocio.id }}/prompts.json" download>Descargar prompts</a>
-    <a class="boton mini" href="/admin/negocios/{{ negocio.id }}/preguntas">Auditar preguntas</a>
-    <button class="boton mini" data-abre="dlg-config">Configuración</button>
+    <button type="button" class="primario" data-abre="dlg-config">Configurar</button>
     {% if negocio.usuario_id %}
     <button class="boton mini" data-abre="dlg-entrar">Entrar a su cuenta</button>
     {% endif %}
-    <button class="icono-accion peligro" data-abre="dlg-eliminar" title="Eliminar proyecto" aria-label="Eliminar proyecto">
-      {{ iconos.icono('basura') }}
-    </button>
+    <details class="opciones"><summary class="boton" aria-label="Opciones del proyecto">{{ iconos.icono('mas') }}</summary>
+      <div class="opciones-lista">    <a class="boton mini" href="/admin/negocios/{{ negocio.id }}/prompts.json" download>Descargar prompts</a>
+    <a class="boton mini" href="/admin/negocios/{{ negocio.id }}/preguntas">Auditar preguntas</a>
+<button type="button" class="peligro" data-abre="dlg-eliminar">Eliminar proyecto</button></div>
+    </details>
   </div>
 </div>
 
 {% if nueva_password %}
 <div class="panel" style="border-color: var(--acento)">
   <strong>Contraseña de «{{ nueva_cuenta }}»</strong>
-  <p class="sub" style="margin:6px 0">
-    Se muestra una sola vez. Cópiala ahora y pásasela a su usuario; después solo queda
-    guardada cifrada y la única salida es generar otra. Al entrar por primera vez
-    tendrá que elegir una suya.
-  </p>
-  <span class="credencial" data-copiar>{{ nueva_password }}</span>
+
+  <span class="credencial">{{ nueva_password }}</span>
+          <button type="button" class="mini" data-copiar="{{ nueva_password }}" aria-label="Copiar contraseña">Copiar</button>
 </div>
 {% endif %}
 
@@ -50,7 +47,7 @@
    son la misma cosa: lo que hay que pegar en el proveedor y lo que el proveedor
    entrega. Tenerlos separados obligaba a saltar entre ventanas para configurar
    un solo servicio. #}
-<dialog class="flotante ancha" id="dlg-config">
+<dialog class="flotante editor-panel ancha" id="dlg-config">
   <div class="cabecera">
     <h2>Configuración de {{ negocio.nombre }}</h2>
     <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
@@ -61,7 +58,6 @@
       <button type="button" class="activo" data-pestana="cfg-general">General</button>
       <button type="button" data-pestana="cfg-whatsapp">WhatsApp</button>
       <button type="button" data-pestana="cfg-acceso">Usuario</button>
-      <button type="button" data-pestana="cfg-telegram">Telegram</button>
     </nav>
 
     <div class="dialogo-cuerpo">
@@ -85,16 +81,13 @@
               <option value="{{ z }}" {{ 'selected' if z == negocio.zona_horaria }}>{{ z }}</option>
               {% endfor %}
             </select>
-            <p class="sub" style="margin:6px 0 0">
-              Con esta hora se muestran sus chats: la de su negocio, no la del servidor.
-            </p>
           </div>
           <div style="margin-bottom:16px">
             <label for="cfg-buffer">Espera para agrupar mensajes (segundos)</label>
             <input id="cfg-buffer" type="number" name="buffer_segundos" min="1" max="60" step="1"
                    value="{{ negocio.buffer_segundos | default('', true) }}"
                    aria-describedby="cfg-buffer-ayuda" style="width:100%">
-            <p id="cfg-buffer-ayuda" class="sub" style="margin:6px 0 0">Déjalo vacío para usar el tiempo general.</p>
+            <p id="cfg-buffer-ayuda" class="sub" style="margin:6px 0 0">Vacío = tiempo general</p>
           </div>
           <div style="margin-bottom:16px">
             <label for="cfg-notas">Notas internas</label>
@@ -107,7 +100,8 @@
 
         <hr class="separador">
 
-        <form method="post" action="/admin/negocios/{{ negocio.id }}/activo" class="linea">
+        <form method="post" action="/admin/negocios/{{ negocio.id }}/activo" class="linea"
+              {% if negocio.activo %}data-confirmar="¿Desactivar {{ negocio.nombre }}?" data-impacto="El webhook dejará de recibir eventos."{% endif %}>
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <span class="sub" style="margin:0;flex:1">
             {% if negocio.activo %}Desactivar corta su webhook al instante.
@@ -120,17 +114,12 @@
       {# --- WhatsApp: el webhook y las credenciales, juntos --- #}
       <section id="cfg-whatsapp" data-panel hidden>
         <h3 style="margin-top:0">URL del webhook</h3>
-        <p class="sub" style="margin-top:0">
-          Esto es lo que se pega en WasenderAPI. Se le asignó al crear el proyecto y no
-          cambia mientras exista. Haz clic para copiarla.
-        </p>
-        <span class="credencial" data-copiar>{{ negocio.url_webhook }}</span>
+
+        <span class="credencial">{{ negocio.url_webhook }}</span>
+          <button type="button" class="mini" data-copiar="{{ negocio.url_webhook }}" aria-label="Copiar webhook">Copiar</button>
 
         <h3>Credenciales de WasenderAPI</h3>
-        <p class="sub" style="margin-top:0">
-          Las dos de la pantalla de tu sesión, copiadas tal cual. No hay que poner ninguna
-          URL de API: ese dominio es del proveedor y es el mismo para todos.
-        </p>
+
         <div class="linea" style="margin:0 0 16px;gap:8px;flex-wrap:wrap">
           <span class="pastilla {{ estado_wasender.clase }}">{{ estado_wasender.texto }}</span>
           <span class="pastilla {{ 'ok' if negocio.wasender_api_key else 'error' }}">
@@ -146,22 +135,14 @@
             <label for="wa-key">API Access Token</label>
             <input id="wa-key" name="wasender_api_key" type="password" autocomplete="off" style="width:100%"
                    placeholder="{{ 'guardado — escribe otro para reemplazarlo' if negocio.wasender_api_key else 'sin configurar' }}">
-            <p class="sub" style="margin:4px 0 0">Autentica los mensajes que se envían desde este número.</p>
           </div>
           <div style="margin-bottom:8px">
             <label for="wa-secret">Webhook Secret</label>
             <input id="wa-secret" name="wasender_webhook_secret" type="password" autocomplete="off" style="width:100%"
                    placeholder="{{ 'guardado — escribe otro para reemplazarlo' if negocio.wasender_webhook_secret else 'opcional, sin configurar' }}">
-            <p class="sub" style="margin:4px 0 0">
-              Opcional. Si lo pones, cada evento entrante tendrá que traerlo: además de saber
-              a qué proyecto va (eso lo dice el token de la URL), se comprueba que lo mandó
-              WasenderAPI de verdad.
-            </p>
+
           </div>
-          <p class="sub" style="margin:12px 0 16px">
-            Por seguridad, el valor guardado nunca vuelve a mostrarse. Los indicadores de arriba
-            confirman su estado; dejar un campo vacío conserva el valor actual.
-          </p>
+
           <div class="linea" style="justify-content:flex-end">
             <button class="primario">Guardar credenciales</button>
           </div>
@@ -192,11 +173,6 @@
          nombre y darle contraseña nueva. #}
       <section id="cfg-acceso" data-panel hidden>
         {% if negocio.cuenta %}
-        <p class="sub" style="margin-top:0">
-          Este proyecto lo administra <strong>{{ negocio.cuenta }}</strong>, y es su
-          único usuario. Tú puedes entrar a ese panel sin su contraseña —aunque él la
-          cambie— y el acceso queda registrado.
-        </p>
 
         <form method="post" action="/admin/negocios/{{ negocio.id }}/cuenta/renombrar">
           <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -206,16 +182,13 @@
             <input id="cuenta-renombrar" name="nombre" required style="flex:1" value="{{ negocio.cuenta }}">
             <button class="mini">Guardar nombre</button>
           </div>
-          <p class="sub" style="margin:6px 0 0">
-            Es el nombre con el que ingresa. Sus sesiones abiertas siguen valiendo.
-          </p>
         </form>
 
         <hr class="separador">
 
         <div class="linea">
-          <button class="boton mini" type="button" data-abre="dlg-entrar">Entrar a su cuenta</button>
-          <form method="post" action="/admin/usuarios/{{ negocio.usuario_id }}/password">
+          <form method="post" action="/admin/usuarios/{{ negocio.usuario_id }}/password"
+                data-confirmar="¿Restablecer la contraseña de {{ negocio.cuenta }}?" data-impacto="Se cerrarán todas sus sesiones.">
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <button class="mini">Restablecer su contraseña</button>
           </form>
@@ -224,11 +197,7 @@
         </div>
 
         {% else %}
-        <p class="sub" style="margin-top:0">
-          Este proyecto todavía no tiene usuario. Créalo aquí: la contraseña se genera
-          sola y se muestra <strong>una sola vez</strong> para que se la pases.
-          Pon el nombre de la persona, no el del proyecto.
-        </p>
+        <p class="sub">La contraseña se mostrará una sola vez.</p>
         <form method="post" action="/admin/negocios/{{ negocio.id }}/cuenta/crear">
           <input type="hidden" name="csrf" value="{{ csrf }}">
           <label for="cuenta-nombre">Usuario</label>
@@ -240,40 +209,16 @@
 
         {% if cuentas %}
         <hr class="separador">
-        <p class="sub">O usa una cuenta que ya exista y todavía no sea de ningún proyecto.</p>
         <form method="post" action="/admin/negocios/{{ negocio.id }}/cuenta" class="linea">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <select name="usuario_id" style="flex:1">
-            <option value="">— elige una —</option>
+          <select name="usuario_id" style="flex:1" aria-label="Cuenta para vincular">
+            <option value="">Elegir cuenta</option>
             {% for c in cuentas %}<option value="{{ c.id }}">{{ c.usuario }}</option>{% endfor %}
           </select>
           <button class="mini">Vincular</button>
         </form>
         {% endif %}
         {% endif %}
-      </section>
-
-      {# --- Telegram --- #}
-      <section id="cfg-telegram" data-panel hidden>
-        <p class="sub" style="margin-top:0">
-          Hoy Telegram es <strong>uno para todo el despliegue</strong>, no uno por proyecto:
-          el bot escucha con un único token (<code>TELEGRAM_BOT_TOKEN</code> del entorno) y
-          ese mismo canal es el que recibe los códigos para recuperar tu contraseña.
-        </p>
-        <dl>
-          <div class="dato">
-            <dt>Bot de Telegram</dt>
-            <dd>
-              {% if ajustes.TELEGRAM_BOT_TOKEN %}<span class="pastilla ok">configurado</span>
-              {% else %}<span class="pastilla alerta">sin configurar</span>{% endif %}
-            </dd>
-          </div>
-        </dl>
-        <p class="sub">
-          Darle a cada proyecto su propio número de Telegram no es un campo más en esta
-          ficha: obliga a que el bot escuche con varios tokens a la vez, un proceso por
-          cada uno. Es un cambio del bot, no del panel.
-        </p>
       </section>
 
     </div>
@@ -293,7 +238,7 @@
     <form method="post" action="/admin/negocios/{{ negocio.id }}/regenerar" class="linea" style="justify-content:flex-end">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="mini" type="button" data-cierra>Cancelar</button>
-      <button class="primario">Sí, regenerar</button>
+      <button class="primario peligro">Regenerar</button>
     </form>
   </div>
 </dialog>
@@ -337,7 +282,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <input type="hidden" name="usuario_id" value="">
       <button class="mini" type="button" data-cierra>Cancelar</button>
-      <button class="primario">Sí, desvincular</button>
+      <button class="primario peligro">Desvincular</button>
     </form>
   </div>
 </dialog>
@@ -356,7 +301,7 @@
     <form method="post" action="/admin/negocios/{{ negocio.id }}/eliminar" class="linea" style="justify-content:flex-end">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="mini" type="button" data-cierra>Cancelar</button>
-      <button class="primario">Sí, eliminar</button>
+      <button class="primario peligro">Eliminar</button>
     </form>
   </div>
 </dialog>

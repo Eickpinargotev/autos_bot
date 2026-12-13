@@ -6,12 +6,13 @@
   <title>{% block titulo %}Panel{% endblock %} · Base de Control</title>
   {# El ?v= se sube al cambiar el CSS o el JS: sin él, un navegador con la
      versión anterior en caché mezclaría estilos viejos con el marcado nuevo. #}
-  <link rel="stylesheet" href="/static/app.css?v=30">
+  <link rel="stylesheet" href="/static/app.css?v=32">
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><text y='14'>📊</text></svg>">
 </head>
 {% import "_iconos.html" as iconos %}
 <body data-csrf="{{ csrf }}" class="{{ 'con-panel' if usuario else 'suelto' }}">
 
+<a class="salto" href="#contenido-panel">Saltar al contenido</a>
 {% if usuario %}
 {# Menú lateral: una sección por área de trabajo. La lista sale de
    core/navegacion.py, no se escribe a mano aquí. #}
@@ -40,7 +41,7 @@
      quedaba sin ranuras: la página siguiente se encolaba y el panel parecía
      colgado. Las pastillas se pintan igual al cargar; lo único que se pierde en
      una pantalla quieta es que suban solas. #}
-  <nav class="lateral-nav" data-secundario data-vivo="reportes preguntas incidencias"
+  <nav class="lateral-nav" aria-label="Navegación principal" data-secundario data-vivo="reportes preguntas incidencias"
        data-refrescar="/pendientes?en={{ request.url.path | urlencode }}">
     {% include "_lateral_nav.html" %}
   </nav>
@@ -51,13 +52,13 @@
      guarda la base y no significaba nada en pantalla; lo que hace falta saber
      es a qué proyecto pertenece la cuenta con la que estás dentro. #}
   <div class="cuenta" data-menu>
-    <button class="cuenta-boton" type="button" data-abre-menu>
+    <button class="cuenta-boton" type="button" data-abre-menu aria-controls="menu-cuenta" aria-expanded="false">
       <span class="avatar">{{ usuario.usuario[:2] | upper }}</span>
       <span class="cuenta-datos">
         <span class="cuenta-nombre">{{ usuario.usuario }}</span>
         <span class="cuenta-rol">
           {%- if es_admin %}Administrador
-          {%- elif proyecto %}{{ proyecto.nombre }}
+          {%- elif proyecto %}
           {%- else %}Sin proyecto asignado{% endif -%}
         </span>
       </span>
@@ -67,10 +68,10 @@
        y cambiar la contraseña son cosas que se hacen sin salir de donde estabas.
        Antes «Mi cuenta» era una página entera con un panel de sesiones abiertas
        que no le servía a nadie. #}
-    <div class="menu" hidden>
+    <div id="menu-cuenta" class="menu" hidden>
       <button type="button" data-abre="dlg-mi-cuenta">Mi cuenta</button>
       {% if not es_admin and proyecto %}
-      <button type="button" data-abre="dlg-config-proyecto">Configuración del proyecto</button>
+      <button type="button" data-abre="dlg-config-proyecto">Números bloqueados</button>
       {% endif %}
       {% if es_admin %}
       <a href="/admin/usuarios">Cuentas de acceso</a>
@@ -83,7 +84,7 @@
   </div>
 </aside>
 
-<dialog class="flotante" id="dlg-mi-cuenta">
+<dialog class="flotante editor-panel" id="dlg-mi-cuenta">
   <div class="cabecera">
     <h2>Mi cuenta</h2>
     <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
@@ -106,16 +107,11 @@
       {% endif %}
     </dl>
 
-    {% if usuario.suplantado_por %}
-    <p class="sub">
-      La contraseña de esta cuenta no se cambia desde aquí: sería cambiársela a su
-      dueño sin que lo sepa. Sal de la cuenta para cambiar la tuya.
-    </p>
-    {% else %}
+    {% if not usuario.suplantado_por %}
     <hr class="separador">
     <h3 style="margin-top:0">Cambiar contraseña</h3>
     <p class="sub" style="margin-top:0">
-      Al cambiarla se cierran todas tus sesiones y hay que volver a ingresar.
+      Se cerrarán todas tus sesiones.
     </p>
     <form method="post" action="/password">
       <input type="hidden" name="csrf" value="{{ csrf }}">
@@ -135,10 +131,10 @@
 </dialog>
 
 {% if not es_admin and proyecto %}
-<dialog class="flotante ancha" id="dlg-config-proyecto"
+<dialog class="flotante editor-panel ancha" id="dlg-config-proyecto"
         data-carga-dialogo="/configuracion-proyecto/bloqueos">
   <div class="cabecera">
-    <h2>Configuración de {{ proyecto.nombre }}</h2>
+    <h2>Números bloqueados</h2>
     <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
   </div>
   <div class="cuerpo" data-carga-destino>
@@ -153,39 +149,32 @@
 <div class="contenedor">
   {% if usuario %}
   <header class="superior">
-    <button class="icono" type="button" data-alternar="lateral" aria-label="Mostrar u ocultar el menú">
+    <button class="icono" type="button" data-alternar="lateral" aria-label="Menú principal" aria-controls="lateral" aria-expanded="false">
       {{ iconos.icono_lateral() }}
     </button>
 
     {# Cada tramo es un enlace, salvo el último (dónde estás). Antes era texto
        plano: decía «Operación › Clientes» y no había forma de volver. #}
-    <nav class="miga">
-      {% for tramo in migas %}
-        {% if not loop.last or miga_final %}
-          <a href="{{ tramo.url }}">{{ tramo.etiqueta }}</a><span class="miga-sep">›</span>
-        {% else %}
-          <span class="miga-actual">{{ tramo.etiqueta }}</span>
-        {% endif %}
-      {% else %}
-        <span class="miga-actual">{{ pagina_actual or self.titulo() }}</span>
-      {% endfor %}
-      {% if miga_final %}<span class="miga-actual">{{ miga_final }}</span>{% endif %}
+    {% if miga_final %}
+    <nav class="miga" aria-label="Ubicación">
+      <a href="{{ migas[-1].url }}">{{ migas[-1].etiqueta }}</a>
+      {% if miga_padre %}<span aria-hidden="true">›</span><a href="{{ miga_padre.url }}">{{ miga_padre.etiqueta }}</a>{% endif %}
     </nav>
+    {% endif %}
+    <span class="proyecto-superior">{{ proyecto.nombre if proyecto and not es_admin else 'Base de Control' }}</span>
   </header>
   {% endif %}
 
   {% if usuario and usuario.suplantado_por %}
   <div class="suplantando">
-    Estás dentro de la cuenta de <strong>{{ usuario.usuario }}</strong>{% if proyecto %}
-    (proyecto {{ proyecto.nombre }}){% endif %} y ves exactamente su panel.
-    Cualquier cambio queda a nombre de esa cuenta.
+    <span>Soporte · <strong>{{ proyecto.nombre if proyecto else usuario.usuario }}</strong></span>
     <form method="post" action="/salir-de-cuenta" style="display:inline">
       <button class="mini">Volver a mi cuenta</button>
     </form>
   </div>
   {% endif %}
 
-  <main class="{% block clase_main %}{% endblock %}">
+  <main id="contenido-panel" tabindex="-1" class="{% block clase_main %}{% endblock %}">
     {% block contenido %}{% endblock %}
   </main>
 </div>
@@ -194,11 +183,26 @@
    no como una franja que empuja la página: el resultado de guardar no debería
    mover de sitio lo que estabas mirando. Los de éxito se van solos; los
    errores se quedan hasta que los cierres. #}
+<dialog class="flotante" id="confirmar-salida">
+  <div class="cabecera"><h2>¿Descartar los cambios?</h2></div>
+  <div class="pie-editor">
+    <button type="button" data-cierra autofocus>Seguir editando</button>
+    <button class="primario peligro" type="button" data-descartar>Descartar</button>
+  </div>
+</dialog>
+<dialog id="confirmar-operacion" class="flotante" aria-labelledby="titulo-confirmar-operacion">
+  <div class="cabecera"><h2 id="titulo-confirmar-operacion"></h2></div>
+  <div class="cuerpo" data-impacto></div>
+  <div class="pie-editor">
+    <button type="button" data-cierra autofocus>Cancelar</button>
+    <button type="button" class="primario peligro" data-aceptar></button>
+  </div>
+</dialog>
 <div class="avisos" aria-live="polite">
   {% if aviso %}<div class="toast" data-auto>{{ aviso }}<button class="cerrar" aria-label="Cerrar">×</button></div>{% endif %}
   {% if error %}<div class="toast malo">{{ error }}<button class="cerrar" aria-label="Cerrar">×</button></div>{% endif %}
 </div>
 
-<script src="/static/app.js?v=31"></script>
+<script src="/static/app.js?v=32"></script>
 </body>
 </html>

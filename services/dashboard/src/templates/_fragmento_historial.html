@@ -1,4 +1,4 @@
-<div class="cabecera"><div><h2>Historial: {{ fragmento.fragment_id }}</h2><p class="sub">Restaurar crea una versión nueva y conserva las anteriores.</p></div><button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button></div>
+<div class="cabecera"><div><h2>Historial: {{ fragmento.fragment_id }}</h2></div><button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button></div>
 <div class="cuerpo lista-versiones-prompt">
 {% for item in historial %}
   <article class="version-prompt {{ 'actual' if item.version == fragmento.version }}">

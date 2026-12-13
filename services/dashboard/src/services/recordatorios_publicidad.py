@@ -55,7 +55,7 @@ def validar_textos(textos):
 
 
 def guardar_configuracion(proyecto_id, intervalo, recordatorios, habilitado,
-                          cantidad, unidad, usuario, textos):
+                          cantidad, unidad, usuario, textos, *, maximo_recordatorios=None):
     """Un solo commit para tiempos, seguimiento y textos; todo se valida antes."""
     # Asociar cada error con su control sin cambiar las reglas existentes.
     try:
@@ -80,6 +80,11 @@ def guardar_configuracion(proyecto_id, intervalo, recordatorios, habilitado,
     except ValueError as exc:
         campo = "recordatorio_unidad" if unidad not in {"minutos", "horas"} else "recordatorio_cantidad"
         raise CampoInvalido(campo, str(exc)) from exc
+    if maximo_recordatorios is not None:
+        try:
+            instrucciones.validar_maximo_recordatorios(maximo_recordatorios)
+        except ValueError as exc:
+            raise CampoInvalido("maximo_recordatorios", str(exc)) from exc
     validar_textos(textos)
     with pool.conexion(autocommit=False) as conn:
         with conn:
@@ -91,7 +96,8 @@ def guardar_configuracion(proyecto_id, intervalo, recordatorios, habilitado,
                 tiempos_mensajes.guardar(proyecto_id, intervalo, recordatorios, usuario,
                                          consultar=consultar)
                 instrucciones.guardar_configuracion_recordatorios(
-                    proyecto_id, habilitado, cantidad, unidad, usuario, consultar=consultar)
+                    proyecto_id, habilitado, cantidad, unidad, usuario,
+                    maximo_recordatorios=maximo_recordatorios, consultar=consultar)
                 cur.execute("""
                     UPDATE proyecto_tiempos_mensajes SET
                         publicidad_recordatorio_1_texto = COALESCE(%s, publicidad_recordatorio_1_texto),

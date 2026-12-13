@@ -11,12 +11,13 @@
     </span>
   </div>
 
-  <pre style="white-space:pre-wrap;font-size:12px;background:var(--fondo);padding:10px;border-radius:8px;margin-top:10px">{{ i.detalle }}</pre>
+  <details class="detalle-incidencia"><summary>Detalle técnico</summary><pre>{{ i.detalle }}</pre></details>
 
   {% if i.estado == 'abierta' %}
   <form class="linea" method="post" action="/admin/incidencias/{{ i.id }}/revisada">
+    {% if solo_abiertas %}<input type="hidden" name="abiertas" value="1">{% endif %}
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <input name="nota" placeholder="Qué se hizo / cuál era la causa">
+    <label class="solo-lector" for="nota-{{ i.id }}">Nota de revisión</label><input id="nota-{{ i.id }}" name="nota" placeholder="Qué se hizo / cuál era la causa">
     <button class="primario">Marcar revisada</button>
   </form>
   {% elif i.nota_admin %}

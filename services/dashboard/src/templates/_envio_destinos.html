@@ -21,39 +21,43 @@
   {% endif %}
 </div>
 
-<div class="tabla-scroll">
-  <table>
-    <thead>
-      <tr><th>Número</th><th>Estado</th><th class="num">Mensajes</th><th>Qué pasó</th><th></th></tr>
+<div class="tabla-scroll tabla-adaptable">
+  <table role="table">
+    <thead role="rowgroup">
+      <tr role="row"><th scope="col" role="columnheader">Número</th><th scope="col" role="columnheader">Estado</th><th scope="col" role="columnheader" class="num">Mensajes</th><th scope="col" role="columnheader">Qué pasó</th><th scope="col" role="columnheader"></th></tr>
     </thead>
-    <tbody>
+    <tbody role="rowgroup">
       {% for d in destinos %}
-      <tr>
-        <td style="white-space:nowrap">{{ d.destino_id }}</td>
-        <td>
+      <tr role="row">
+        <td role="cell" data-etiqueta="Número" style="white-space:nowrap">{{ d.destino_id }}</td>
+        <td role="cell" data-etiqueta="Estado">
           {% if d.estado == 'enviado' %}<span class="pastilla ok">enviado</span>
           {% elif d.estado == 'error' %}<span class="pastilla error">falló</span>
           {% elif d.estado == 'en_revision' %}<span class="pastilla alerta">en revisión</span>
           {% else %}<span class="pastilla">{{ d.estado }}</span>{% endif %}
         </td>
-        <td class="num">{{ d.partes_enviadas }}/{{ d.total_partes }}</td>
-        <td>
+        <td role="cell" data-etiqueta="Mensajes" class="num">{{ d.partes_enviadas }}/{{ d.total_partes }}</td>
+        <td role="cell" data-etiqueta="Detalle">
           {# El motivo, escrito para quien envió y no para un programador: tiene
              que poder arreglarlo sin ayuda. Si viene vacío es que la causa no
              está en sus manos y lo único que cabe es reportarlo. #}
           {% if d.error_cliente %}{{ d.error_cliente }}
-          {% elif d.estado == 'error' %}<span class="sub">No es cosa tuya: repórtalo y lo miro yo.</span>
+          {% elif d.estado == 'error' %}<span class="sub">Sin detalle del error.</span>
           {% elif d.enviado_en %}<span class="sub">{{ d.enviado_en | hora }}</span>{% endif %}
         </td>
-        <td style="white-space:nowrap">
+        <td role="cell" data-etiqueta="" style="white-space:nowrap">
           {% if d.estado == 'error' %}
             {% if d.intentos < max_intentos %}
             <form method="post" action="/envios/mensaje/{{ d.id }}/reintentar" style="display:inline">
+              <input type="hidden" name="lote" value="{{ lote.id }}">
+              <input type="hidden" name="fallidos" value="{{ 1 if solo_fallidos else 0 }}">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <button class="mini">Reintentar</button>
             </form>
             {% else %}
             <form method="post" action="/envios/mensaje/{{ d.id }}/reportar" style="display:inline">
+              <input type="hidden" name="lote" value="{{ lote.id }}">
+              <input type="hidden" name="fallidos" value="{{ 1 if solo_fallidos else 0 }}">
               <input type="hidden" name="csrf" value="{{ csrf }}">
               <button class="mini">Reportar</button>
             </form>
@@ -62,7 +66,7 @@
         </td>
       </tr>
       {% else %}
-      <tr><td colspan="5" class="vacio">
+      <tr role="row"><td colspan="5" class="vacio">
         {% if solo_fallidos %}No falló ninguno.{% else %}No hay destinatarios.{% endif %}
       </td></tr>
       {% endfor %}

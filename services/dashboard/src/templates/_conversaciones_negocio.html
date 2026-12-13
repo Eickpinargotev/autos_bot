@@ -4,9 +4,10 @@
    búsqueda vuelve a pedir este mismo fragmento, así que filtrar no recarga la
    página ni cierra la ventana. #}
 <form class="linea buscador-conv" data-conv-buscar="/conversaciones/lista">
-  <input name="q" value="{{ busqueda }}" placeholder="Filtrar por ID del cliente…"
+  <label class="solo-lector" for="buscar-chat">Buscar por número</label>
+  <input id="buscar-chat" type="search" name="q" value="{{ busqueda }}" placeholder="Buscar número"
          inputmode="tel" autocomplete="off">
-  <button class="mini">Filtrar</button>
+  <button class="mini">Buscar</button>
 </form>
 
 <ul class="lista-conv" data-conv-lista-scroll>

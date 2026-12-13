@@ -11,11 +11,10 @@
       <input id="clave-{{ plantilla.id }}" name="clave" value="{{ plantilla.clave }}" required style="flex:1">
       <button class="mini">Guardar</button>
     </div>
-    <p class="sub" style="margin:6px 0 0">No puede repetirse: es lo que identifica el mensaje.</p>
   </form>
 
   <hr class="separador">
-  <h3 style="margin-top:0">Mensajes que salen, en orden</h3>
+  <h3 style="margin-top:0">Secuencia</h3>
   {% if plantilla.problemas %}
   <ul class="lista-problemas">
     {% for problema in plantilla.problemas %}<li>{{ problema }}</li>{% endfor %}
@@ -29,8 +28,6 @@
         Mensaje {{ parte.orden }}
         {% if parte.media_ref %}<span class="pieza-clip" title="Lleva adjunto">◉</span>{% endif %}
       </button>
-      <button type="button" class="pieza-quitar" data-abre="quitar-{{ parte.id }}"
-              title="Eliminar el mensaje {{ parte.orden }}" aria-label="Eliminar el mensaje {{ parte.orden }}">×</button>
     </span>
     {% else %}
     <p class="sub" style="margin:0">Todavía no tiene ningún mensaje.</p>
@@ -44,7 +41,7 @@
     </form>
     <form method="post" action="/mensajes/{{ plantilla.id }}/revisar">
       <input type="hidden" name="csrf" value="{{ csrf }}">
-      <button class="mini">Volver a comprobar los adjuntos</button>
+      <button class="mini">Revisar adjuntos</button>
     </form>
     <span style="flex:1"></span>
     <button class="icono-accion peligro" data-abre="borrar-{{ plantilla.id }}"
@@ -53,7 +50,7 @@
 </div>
 
 {% for parte in plantilla.partes %}
-<dialog class="flotante" id="parte-{{ plantilla.id }}-{{ parte.orden }}"
+<dialog class="flotante editor-panel" id="parte-{{ plantilla.id }}-{{ parte.orden }}"
         {{ 'data-abrir-al-cargar' if parte_abierta == parte.orden }}>
   <div class="cabecera">
     <h2>{{ plantilla.clave }} · mensaje {{ parte.orden }}</h2>
@@ -85,7 +82,6 @@
                  placeholder="Pega el enlace de Drive o el ID; se extrae solo">
         </div>
       </div>
-      <p class="sub" style="margin:10px 0 0">Al guardar se comprueba que el archivo existe y es público.</p>
       <div class="linea" style="justify-content:space-between;margin-top:16px">
         <button class="icono-accion peligro" type="button" data-abre="quitar-{{ parte.id }}"
                 title="Eliminar este mensaje" aria-label="Eliminar este mensaje">{{ iconos.icono('basura') }}</button>
@@ -101,7 +97,7 @@
     <p style="margin-top:0">Se quita de la cadena de «{{ plantilla.clave }}». Los envíos ya hechos conservan su copia.</p>
     <form method="post" action="/mensajes/parte/{{ parte.id }}/eliminar" class="linea" style="justify-content:flex-end">
       <input type="hidden" name="csrf" value="{{ csrf }}"><input type="hidden" name="plantilla_id" value="{{ plantilla.id }}">
-      <button class="mini" type="button" data-cierra>Cancelar</button><button class="primario">Sí, eliminar</button>
+      <button class="mini" type="button" data-cierra>Cancelar</button><button class="primario peligro">Eliminar</button>
     </form>
   </div>
 </dialog>
@@ -112,7 +108,7 @@
   <div class="cuerpo">
     <p style="margin-top:0">Se borra con todos sus mensajes y no se puede deshacer.</p>
     <form method="post" action="/mensajes/{{ plantilla.id }}/eliminar" class="linea" style="justify-content:flex-end">
-      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="mini" type="button" data-cierra>Cancelar</button><button class="primario">Sí, eliminar</button>
+      <input type="hidden" name="csrf" value="{{ csrf }}"><button class="mini" type="button" data-cierra>Cancelar</button><button class="primario peligro">Eliminar</button>
     </form>
   </div>
 </dialog>

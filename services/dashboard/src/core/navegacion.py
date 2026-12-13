@@ -63,7 +63,7 @@ SECCIONES_ADMIN: list[dict[str, Any]] = [
         ],
     },
     {
-        "titulo": "Costos internos",
+        "titulo": "Finanzas",
         "paginas": [
             {"etiqueta": "Consumo real", "url": "/admin/costos", "icono": "panel"},
         ],
@@ -98,47 +98,37 @@ SECCIONES_DE_CUENTA: list[dict[str, Any]] = [
 
 SECCIONES_NEGOCIO: list[dict[str, Any]] = [
     {
-        "titulo": "Mi proyecto",
+        "titulo": "Atención",
         "paginas": [
             {"etiqueta": "Conversaciones", "url": "/conversaciones", "icono": "chat", "prefijo": True},
             {"etiqueta": "Reportes", "url": "/reportes", "icono": "documento"},
-        ],
-    },
-    {
-        "titulo": "Agente IA",
-        "paginas": [
-            {"etiqueta": "Prompts", "url": "/agente/instrucciones", "icono": "ajustes"},
-            {"etiqueta": "Fragmentos", "url": "/agente/fragmentos", "icono": "etiqueta"},
-            {"etiqueta": "Conocimiento", "url": "/conocimiento", "icono": "libro"},
             {"etiqueta": "Preguntas", "url": "/preguntas", "icono": "pregunta"},
         ],
     },
     {
         "titulo": "Mensajería",
         "paginas": [
-            # Aquí hubo una entrada «Ciudades» (oculta, como segunda pestaña de
-            # Mensajes). Ya no existe: era un segundo catálogo con los mismos
-            # textos y las mismas claves que «Mensajes».
-            {"etiqueta": "Mensajes", "url": "/mensajes", "icono": "chat"},
-            # «Palabras clave» SÍ es una entrada propia: no es otro catálogo de
-            # textos, es otra cosa. Un mensaje lo mandas tú a quien elijas; una
-            # palabra clave la dispara el cliente escribiéndola y arrastra el
-            # bloqueo de la conversación y unos recordatorios a futuro.
-            # Mezclarlas en la misma pantalla no dejaba ver cuál de las dos
-            # cosas estabas tocando.
-            {"etiqueta": "Palabras clave", "url": "/palabras-clave", "icono": "etiqueta"},
+            {"etiqueta": "Mensajes", "url": "/mensajes", "icono": "enviar"},
+            {"etiqueta": "Palabras clave", "url": "/palabras-clave", "icono": "teclado"},
             {"etiqueta": "Registros", "url": "/registros", "icono": "clientes"},
-            {"etiqueta": "Enviar", "url": "/enviar", "icono": "enviar"},
-            {"etiqueta": "Envíos", "url": "/envios", "icono": "bandeja"},
+            {"etiqueta": "Envíos", "url": "/envios", "icono": "bandeja", "alias": ("/enviar",)},
+        ],
+    },
+    {
+        "titulo": "Agente IA",
+        "paginas": [
+            {"etiqueta": "Prompts", "url": "/agente/instrucciones", "icono": "ajustes"},
+            {"etiqueta": "Fragmentos", "url": "/agente/fragmentos", "icono": "piezas"},
+            {"etiqueta": "Conocimiento", "url": "/conocimiento", "icono": "libro"},
         ],
     },
 ]
 
 
 def _activa(pagina: dict[str, Any], ruta: str) -> bool:
-    if pagina.get("prefijo"):
-        return ruta.startswith(pagina["url"])
-    return ruta == pagina["url"]
+    url = pagina["url"]
+    return (ruta == url or ruta in pagina.get("alias", ())
+            or (pagina.get("prefijo", False) and ruta.startswith(url + "/")))
 
 
 def secciones_para(es_admin: bool, ruta: str) -> list[dict[str, Any]]:

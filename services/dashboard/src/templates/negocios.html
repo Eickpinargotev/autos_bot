@@ -2,53 +2,47 @@
 {% block titulo %}Proyectos{% endblock %}
 
 {% block contenido %}
-<h1>Proyectos</h1>
-<p class="sub">
-  Cada cliente al que le damos el servicio es un proyecto: su número de WhatsApp,
-  su bot y su configuración. Entra a uno para ver su actividad y su costo real interno.
-</p>
-
-<div class="panel tabla-scroll">
-  <table>
-    <thead>
-      <tr>
-        <th>Proyecto</th><th>Número</th><th>Usuario asignado</th>
-        <th>Estado</th><th>Último evento</th><th></th>
+<header class="titulo-con-acciones">
+  <h1>Proyectos</h1>
+  <div class="acciones-cabecera">
+    <button type="button" class="primario" data-abre="nuevo-cliente">Nuevo proyecto</button>
+  </div>
+</header>
+<div class="panel tabla-scroll tabla-adaptable">
+  <table role="table">
+    <thead role="rowgroup">
+      <tr role="row">
+        <th scope="col" role="columnheader">Proyecto</th><th scope="col" role="columnheader">Número</th><th scope="col" role="columnheader">Usuario asignado</th>
+        <th scope="col" role="columnheader">Estado</th><th scope="col" role="columnheader">Último evento</th>
       </tr>
     </thead>
-    <tbody>
+    <tbody role="rowgroup">
       {% for n in negocios %}
-      <tr>
-        <td>
+      <tr role="row">
+        <td role="cell" data-etiqueta="Proyecto">
           <a href="/admin/negocios/{{ n.id }}">{{ n.nombre }}</a>
           <div style="font-size:11px;color:var(--suave)">{{ n.slug }}</div>
         </td>
-        <td>{{ n.numero or '—' }}</td>
-        <td>
+        <td role="cell" data-etiqueta="Número">{{ n.numero or '—' }}</td>
+        <td role="cell" data-etiqueta="Usuario">
           {% if n.cuenta %}{{ n.cuenta }}
           {% else %}<span style="color:var(--tenue)">sin usuario</span>{% endif %}
         </td>
-        <td><span class="estado {{ 'si' if n.activo else 'no' }}">{{ 'Activo' if n.activo else 'Inactivo' }}</span></td>
-        <td>
+        <td role="cell" data-etiqueta="Estado"><span class="estado {{ 'si' if n.activo else 'no' }}">{{ 'Activo' if n.activo else 'Inactivo' }}</span></td>
+        <td role="cell" data-etiqueta="Última actividad">
           {% if n.ultimo_evento_en %}{{ n.ultimo_evento_en | fecha }}
           {% else %}<span style="color:var(--tenue)">sin tráfico</span>{% endif %}
         </td>
-        <td class="acciones">
-          <a class="icono-accion" href="/admin/negocios/{{ n.id }}" aria-label="Abrir perfil" title="Abrir perfil">
-            {{ iconos.icono('flecha') }}
-          </a>
-        </td>
+
       </tr>
       {% else %}
-      <tr><td colspan="6" class="vacio">Todavía no hay proyectos.</td></tr>
+      <tr role="row"><td colspan="5" class="vacio">Todavía no hay proyectos.</td></tr>
       {% endfor %}
     </tbody>
   </table>
 </div>
 
-<p style="margin-top:14px">
-  <button class="boton mini" data-abre="nuevo-cliente">Nuevo proyecto</button>
-</p>
+
 
 <dialog class="flotante" id="nuevo-cliente">
   <div class="cabecera">
@@ -56,9 +50,7 @@
     <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
   </div>
   <div class="cuerpo">
-    <p class="sub" style="margin-top:0">
-      Al crearlo se le asigna su webhook. Esa URL es suya y no cambia mientras exista.
-    </p>
+
     <form method="post" action="/admin/negocios">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div style="margin-bottom:12px">

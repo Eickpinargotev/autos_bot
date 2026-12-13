@@ -10,28 +10,18 @@
    perfil del proyecto, que es donde se sabe de quién es. #}
 
 {% block contenido %}
-<div class="titulo-con-acciones">
-  <div>
-    <h1>Cuentas de acceso</h1>
-    <p class="sub" style="margin-bottom:0">
-      <strong>Administrador</strong>: ve todo, incluidos los costos reales y las
-      conversaciones. <strong>Proyecto</strong>: solo su propio panel, sin datos de consumo.
-      El usuario de un proyecto se crea desde su perfil, que es donde se sabe de quién es.
-    </p>
-  </div>
+<header class="titulo-con-acciones">
+  <h1>Cuentas de acceso</h1>
   <div class="acciones-cabecera">
-    <button class="boton mini" data-abre="nueva-cuenta">Nueva cuenta</button>
+    <button type="button" class="primario" data-abre="nueva-cuenta">Nueva cuenta</button>
   </div>
-</div>
-
+</header>
 {% if nueva_password %}
 <div class="panel" style="border-color: var(--acento)">
   <strong>Contraseña de «{{ nueva_cuenta }}»</strong>
-  <p class="sub" style="margin:6px 0">
-    Se muestra una sola vez. Cópiala ahora; después solo queda guardada cifrada y
-    la única salida es generar otra.
-  </p>
-  <span class="credencial" data-copiar>{{ nueva_password }}</span>
+
+  <span class="credencial">{{ nueva_password }}</span>
+          <button type="button" class="mini" data-copiar="{{ nueva_password }}" aria-label="Copiar contraseña">Copiar</button>
 </div>
 {% endif %}
 
@@ -43,27 +33,27 @@
 </div>
 {% endif %}
 
-<div class="panel tabla-scroll">
-  <table>
-    <thead>
-      <tr><th>Usuario</th><th>Rol</th><th>Proyecto</th><th>Estado</th><th>Último acceso</th><th>Acciones</th></tr>
+<div class="panel tabla-scroll tabla-adaptable">
+  <table role="table">
+    <thead role="rowgroup">
+      <tr role="row"><th scope="col" role="columnheader">Usuario</th><th scope="col" role="columnheader">Rol</th><th scope="col" role="columnheader">Proyecto</th><th scope="col" role="columnheader">Estado</th><th scope="col" role="columnheader">Último acceso</th><th scope="col" role="columnheader">Acciones</th></tr>
     </thead>
-    <tbody>
+    <tbody role="rowgroup">
       {% for c in cuentas %}
-      <tr>
-        <td>{{ c.usuario }}</td>
-        <td>{{ 'Administrador' if c.rol == 'admin' else 'Proyecto' }}</td>
-        <td>
+      <tr role="row">
+        <td role="cell" data-etiqueta="Usuario">{{ c.usuario }}</td>
+        <td role="cell" data-etiqueta="Rol">{{ 'Administrador' if c.rol == 'admin' else 'Proyecto' }}</td>
+        <td role="cell" data-etiqueta="Proyecto">
           {% if c.negocio %}<a href="/admin/negocios/{{ c.negocio_id }}">{{ c.negocio }}</a>
           {% elif c.rol == 'admin' %}<span style="color:var(--tenue)">—</span>
           {% else %}<span style="color:var(--tenue)">sin proyecto</span>{% endif %}
         </td>
-        <td>
+        <td role="cell" data-etiqueta="Estado">
           <span class="pastilla {{ 'ok' if c.activo else 'alerta' }}">{{ 'activo' if c.activo else 'inactivo' }}</span>
           {% if c.debe_cambiar_password %}<span class="pastilla alerta">clave provisional</span>{% endif %}
         </td>
-        <td>{{ c.ultimo_acceso | fecha or 'nunca' }}</td>
-        <td style="white-space:nowrap">
+        <td role="cell" data-etiqueta="Último acceso">{{ c.ultimo_acceso | fecha or 'nunca' }}</td>
+        <td role="cell" data-etiqueta="" style="white-space:nowrap">
           {% if c.rol == 'cliente' and c.activo %}
           <button class="mini" data-abre="entrar-{{ c.id }}">Entrar a su cuenta</button>
           {% endif %}
@@ -71,7 +61,8 @@
           <button class="mini" data-abre="clave-{{ c.id }}">Nueva contraseña</button>
 
           {% if c.id != usuario.id %}
-          <form method="post" action="/admin/usuarios/{{ c.id }}/activo" style="display:inline">
+          <form method="post" action="/admin/usuarios/{{ c.id }}/activo" style="display:inline"
+                {% if c.activo %}data-confirmar="¿Desactivar a {{ c.usuario }}?"{% endif %}>
             <input type="hidden" name="csrf" value="{{ csrf }}">
             <button class="mini">{{ 'Desactivar' if c.activo else 'Activar' }}</button>
           </form>
@@ -131,11 +122,7 @@
     <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
   </div>
   <div class="cuerpo">
-    <p class="sub" style="margin-top:0">
-      La contraseña se genera sola y se muestra una vez al crearla. Si es el usuario
-      de un proyecto, es más directo crearlo desde
-      <a href="/admin/negocios">su perfil</a>: ahí queda vinculado solo.
-    </p>
+    <p class="sub">La contraseña se mostrará una sola vez.</p>
     <form method="post" action="/admin/usuarios">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <div style="margin-bottom:12px">
@@ -158,25 +145,21 @@
 </dialog>
 
 <h2>Accesos a cuentas de clientes</h2>
-<p class="sub">
-  Queda registrado cada vez que se entra al panel de un cliente. Sirve para lo de
-  siempre con los accesos ajenos: saber quién entró y cuándo si algo cambió sin
-  que el cliente lo hiciera.
-</p>
-<div class="panel tabla-scroll">
-  <table>
-    <thead><tr><th>Cuándo</th><th>Administrador</th><th>Cuenta</th><th>Hasta</th><th>IP</th></tr></thead>
-    <tbody>
+
+<div class="panel tabla-scroll tabla-adaptable">
+  <table role="table">
+    <thead role="rowgroup"><tr role="row"><th scope="col" role="columnheader">Cuándo</th><th scope="col" role="columnheader">Administrador</th><th scope="col" role="columnheader">Cuenta</th><th scope="col" role="columnheader">Hasta</th><th scope="col" role="columnheader">IP</th></tr></thead>
+    <tbody role="rowgroup">
       {% for s in suplantaciones %}
-      <tr>
-        <td>{{ s.inicio_en | fecha }}</td>
-        <td>{{ s.admin or '—' }}</td>
-        <td>{{ s.objetivo or '—' }}</td>
-        <td>{% if s.fin_en %}{{ s.fin_en | fecha }}{% else %}<span class="pastilla alerta">en curso</span>{% endif %}</td>
-        <td>{{ s.ip }}</td>
+      <tr role="row">
+        <td role="cell" data-etiqueta="Administrador">{{ s.inicio_en | fecha }}</td>
+        <td role="cell" data-etiqueta="Usuario">{{ s.admin or '—' }}</td>
+        <td role="cell" data-etiqueta="Entrada">{{ s.objetivo or '—' }}</td>
+        <td role="cell" data-etiqueta="Salida">{% if s.fin_en %}{{ s.fin_en | fecha }}{% else %}<span class="pastilla alerta">en curso</span>{% endif %}</td>
+        <td role="cell" data-etiqueta="">{{ s.ip }}</td>
       </tr>
       {% else %}
-      <tr><td colspan="5" class="vacio">Todavía no has entrado a ninguna cuenta.</td></tr>
+      <tr role="row"><td colspan="5" class="vacio">Todavía no has entrado a ninguna cuenta.</td></tr>
       {% endfor %}
     </tbody>
   </table>

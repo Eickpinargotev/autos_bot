@@ -1,70 +1,71 @@
 {% extends "base.html" %}
-{% block titulo %}Enviar{% endblock %}
-
+{% block titulo %}Nuevo envío{% endblock %}
 {% block contenido %}
-<h1>Enviar</h1>
-<p class="sub">
-  Elige qué mandar y a quién. Los envíos salen en segundo plano, uno cada unos
-  quince segundos con un margen aleatorio —a intervalos exactos, cien mensajes
-  puntuales son la firma más obvia de un bot—, y en
-  <a href="/envios">Envíos</a> ves cómo van y qué números fallaron.
-</p>
-
-<div class="panel">
-  <form method="post" action="/enviar">
-    <input type="hidden" name="csrf" value="{{ csrf }}">
-
-    <div class="campos">
-      <div>
-        <label for="categoria">Qué tipo de mensaje</label>
-        {# Al cambiar de categoría se rellena el desplegable de al lado, sin
-           recargar: recargar perdería la lista de números ya escrita. #}
-        <select id="categoria" name="categoria" data-filtra="referencia_id" required>
-          {% for clave, nombre in categorias.items() %}
-          <option value="{{ clave }}">{{ nombre }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div>
-        <label for="referencia_id">Cuál</label>
-        <select id="referencia_id" name="referencia_id" required>
-          {% for clave in categorias %}
-            {% for o in opciones[clave] %}
-            <option value="{{ o.id }}" data-grupo="{{ clave }}" {{ 'disabled' if o.problemas }}>
-              {{ o.etiqueta }} — {{ o.piezas }} mensaje{{ '' if o.piezas == 1 else 's' }}
-              {%- if o.problemas %} · revisar: {{ o.problemas[0] | truncate(60) }}{% endif %}
-            </option>
-            {% endfor %}
-          {% endfor %}
-        </select>
-      </div>
-      <div>
-        <label for="canal">Plataforma</label>
-        <select id="canal" name="canal" required>
-          {% for canal in canales %}
-          <option value="{{ canal }}">{{ canal | capitalize }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div>
-        <label for="empieza_en">Empezar a enviar</label>
-        <input id="empieza_en" name="empieza_en" type="datetime-local">
-        <p class="sub" style="margin:4px 0 0">Déjalo vacío para empezar ya.</p>
-      </div>
+<header class="titulo-con-acciones">
+  <h1>Nuevo envío</h1>
+</header>
+<form method="post" action="/enviar" class="panel formulario-envio" data-envio>
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if error_envio %}<p class="mensaje error" role="alert">{{ error_envio }}</p>{% endif %}
+  <div class="campos">
+    <div>
+      <label for="categoria">Tipo</label>
+      <select id="categoria" name="categoria" data-filtra="referencia_id" required>
+        {% for clave, nombre in categorias.items() %}
+        <option value="{{ clave }}" {{ 'selected' if valores.get('categoria') == clave }}>{{ nombre }}</option>
+        {% endfor %}
+      </select>
     </div>
-
-    <label for="destinos" style="margin-top:14px">Números</label>
-    <textarea id="destinos" name="destinos" rows="8" required
-              placeholder="Uno por línea, con código de país:&#10;50688888888&#10;593987654321"></textarea>
-    <p class="sub" style="margin:6px 0 0">
-      Uno por línea. <strong>Con código de país</strong> (Costa Rica 506, Ecuador 593):
-      sin él, el mensaje no sale o le llega a otra persona en otro país. Los que no lo
-      lleven se quedan fuera y te digo cuáles. Los repetidos se envían una sola vez.
-    </p>
-
-    <div class="linea" style="margin-top:16px">
-      <button class="primario">Poner en cola</button>
+    <div>
+      <label for="referencia_id">Mensaje</label>
+      <select id="referencia_id" name="referencia_id" required>
+        {% for clave in categorias %}
+        {% for o in opciones[clave] %}
+        <option value="{{ o.id }}" data-grupo="{{ clave }}" {{ 'disabled' if o.problemas }}
+                {{ 'selected' if valores.get('categoria') == clave and valores.get('referencia_id') == o.id }}>
+          {{ o.etiqueta }}{% if o.problemas %} · {{ o.problemas[0] | truncate(45) }}{% endif %}
+        </option>
+        {% endfor %}
+        {% endfor %}
+      </select>
     </div>
-  </form>
-</div>
+    <div>
+      <label for="canal">Canal</label>
+      <select id="canal" name="canal" required>
+        {% for canal in canales %}
+        <option value="{{ canal }}" {{ 'selected' if valores.get('canal', 'whatsapp') == canal }}>{{ 'WhatsApp' if canal == 'whatsapp' else canal | capitalize }}</option>
+        {% endfor %}
+      </select>
+    </div>
+  </div>
+
+  <label for="destinos">Destinatarios con código de país</label>
+  <textarea id="destinos" name="destinos" rows="5" required placeholder="Un número por línea">{{ valores.get('destinos', '') }}</textarea>
+  <output class="resumen-envio" data-resumen-destinos for="destinos" aria-live="polite"></output>
+  <div class="campos">
+    <div>
+      <label for="momento">Cuándo enviar</label>
+      <select id="momento" name="momento">
+        <option value="ahora">Ahora</option>
+        <option value="programar" {{ 'selected' if valores.get('momento') == 'programar' }}>Programar</option>
+      </select>
+    </div>
+    <div data-fecha-envio>
+      <label for="empieza_en">Fecha y hora{% if proyecto %} · {{ proyecto.zona_horaria }}{% endif %}</label>
+      <input id="empieza_en" name="empieza_en" type="datetime-local" value="{{ valores.get('empieza_en', '') }}">
+    </div>
+  </div>
+  <footer class="pie-editor">
+    <a class="boton" href="/envios">Cancelar</a>
+    <button type="submit" class="primario">Revisar envío</button>
+  </footer>
+</form>
+<dialog id="confirmar-envio" class="flotante" aria-labelledby="titulo-confirmar-envio">
+  <div class="cabecera"><h2 id="titulo-confirmar-envio">Confirmar envío</h2></div>
+  <div class="cuerpo"><dl data-detalle-envio></dl><p data-error-envio role="alert" hidden></p></div>
+  <div class="pie-editor">
+    <button type="button" data-cierra>Volver</button>
+    <button type="button" class="primario" data-confirmar-envio disabled>Enviar ahora</button>
+  </div>
+</dialog>
 {% endblock %}

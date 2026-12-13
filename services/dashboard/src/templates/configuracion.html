@@ -2,13 +2,9 @@
 {% block titulo %}Ajustes del sistema{% endblock %}
 
 {% block contenido %}
-<h1>Ajustes del sistema</h1>
-<p class="sub">
-  Todo lo que hay configurado, en una sola pantalla. Esta página no cambia nada:
-  cada ajuste se edita donde vive, y los que vienen del <code>.env</code> se cambian
-  en el servidor. De los secretos solo se indica si están puestos.
-</p>
-
+<header class="titulo-con-acciones">
+  <h1>Ajustes del sistema</h1>
+</header>
 {% if password_fuera_del_entorno %}
 <div class="mensaje aviso">
   La contraseña de administrador se cambió desde el panel o por Telegram, así que ya no
@@ -34,16 +30,12 @@
       </div>
       <div class="dato"><dt>Freno al login</dt><dd>{{ ajustes.LOGIN_MAX_INTENTOS }} intentos / {{ ajustes.LOGIN_VENTANA_SEGUNDOS }} s</dd></div>
     </dl>
-    <p class="sub" style="margin:14px 0 0">
-      <a href="/admin/usuarios">Usuarios</a> · <a href="/password">Mi contraseña</a>
-    </p>
+
   </div>
 
   <div class="panel">
     <h2 style="margin-top:0">Recuperación de la cuenta</h2>
-    <p class="sub" style="margin-top:0">
-      El código de recuperación solo llega al chat de Telegram autorizado.
-    </p>
+
     <dl>
       <div class="dato">
         <dt>Chat autorizado</dt>
@@ -84,9 +76,7 @@
     {# Nada de enlaces a /conocimiento ni /envios: son páginas del NEGOCIO y al
        administrador le responden 403. Se entra a ellas suplantando desde el
        perfil del cliente, que es lo que se enlaza aquí. #}
-    <p class="sub" style="margin:14px 0 0">
-      <a href="/admin/negocios">Clientes</a> · <a href="/admin/incidencias">Incidencias</a>
-    </p>
+
   </div>
 
 </div>

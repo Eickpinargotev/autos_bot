@@ -1,11 +1,11 @@
 {% for c in conversaciones %}
 <li>
-  <button type="button" class="conv-item"
+  <button type="button" class="conv-item" aria-pressed="false"
           data-conv="/conversaciones/{{ c.canal }}/{{ c.client_id }}?fragmento=1"
           data-conv-hasta="{{ c.cursor_lista }}"
           data-conv-clave="{{ c.canal }}:{{ c.client_id }}">
-    <span class="conv-id">{{ c.client_id }}</span>
-    {% if c.nombre %}<span class="conv-nombre">{{ c.nombre }}</span>{% endif %}
+    <span class="conv-id">{{ c.nombre or c.client_id }}</span>
+    {% if c.nombre %}<span class="conv-nombre">{{ c.client_id }}</span>{% endif %}
     <span class="conv-meta">
       <span class="pastilla">{{ c.canal }}</span>
       <time>{{ c.ultima_actividad | fecha }}</time>

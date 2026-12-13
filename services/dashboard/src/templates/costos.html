@@ -2,12 +2,9 @@
 {% block titulo %}Consumo real{% endblock %}
 
 {% block contenido %}
-<h1>Consumo real</h1>
-<p class="sub">
-  Costos reales acumulados de los proveedores. Estas cifras son internas y no
-  se muestran al dueño de ningún proyecto.
-</p>
-
+<header class="titulo-con-acciones">
+  <h1>Consumo real</h1>
+</header>
 <div data-vivo="uso" data-refrescar="/admin/costos/totales" data-cada="5000">
   {% include "_costos_totales.html" %}
 </div>

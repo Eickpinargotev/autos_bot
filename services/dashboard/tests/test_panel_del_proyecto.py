@@ -333,12 +333,11 @@ def test_una_pregunta_pendiente_no_caduca_nunca():
     assert antigua in {p["id"] for p in trazabilidad.listar_preguntas_sin_respuesta()}
 
 
-def test_la_pagina_de_preguntas_explica_para_que_sirve(sesion_cliente):
+def test_preguntas_permite_marcar_atendida_y_abrir_conocimiento(sesion_cliente):
     _crear_pregunta("¿Aceptan tarjeta?")
 
     cuerpo = sesion_cliente.get("/preguntas").text
 
-    assert "base de conocimiento" in cuerpo
-    assert "Entendido" in cuerpo
-    # La única acción es entender: aquí no se edita nada.
-    assert "Marcar atendida" not in cuerpo
+    assert 'href="/conocimiento">Abrir Conocimiento</a>' in cuerpo
+    assert "Marcar atendida" in cuerpo
+    assert "Entendido" not in cuerpo

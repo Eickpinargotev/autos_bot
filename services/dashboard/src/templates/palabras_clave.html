@@ -12,30 +12,26 @@
     {% if pieza.tipo == 'recordatorio' %}<span class="pieza-min">{{ pieza.minutos }}′</span>{% endif %}
     {% if pieza.media_ref %}<span class="pieza-clip" title="Lleva adjunto">◉</span>{% endif %}
   </button>
-  <button type="button" class="pieza-quitar" data-abre="quitar-pieza-{{ pieza.id }}"
-          title="Eliminar" aria-label="Eliminar">×</button>
 </span>
 {% endmacro %}
 
 {% block contenido %}
-<div class="titulo-con-acciones">
-  <div>
-    <h1>Palabras clave</h1>
-    <p class="sub" style="margin-bottom:0">
-      Si el cliente escribe <strong>exactamente</strong> una de estas palabras, y solo
-      la palabra, salen sus mensajes y la conversación pasa a manos tuyas: el agente
-      deja de responder hasta que tú intervengas. Después salen los recordatorios que
-      hayas programado, contados desde ese momento.
-    </p>
-  </div>
+<header class="titulo-con-acciones">
+  <h1>Palabras clave</h1>
   <div class="acciones-cabecera">
-    <button class="boton primario mini" data-abre="nueva-palabra">Nueva palabra</button>
+    <button type="button" class="primario" data-abre="nueva-palabra">Nueva palabra</button>
   </div>
-</div>
-
-<div class="msgs">
+</header>
+<form class="filtros" data-busca-catalogo>
+  <label class="solo-lector" for="buscar-catalogo">Buscar palabra clave</label>
+  <input id="buscar-catalogo" type="search" placeholder="Buscar palabra clave">
+  <label class="solo-lector" for="estado-catalogo">Estado</label><select id="estado-catalogo"><option value="">Todos</option><option value="activa">Activas</option><option value="inactiva">Inactivas</option><option value="revision">Por revisar</option></select>
+  <button type="button" data-limpiar-catalogo>Limpiar</button>
+</form>
+<p class="vacio" data-catalogo-vacio hidden>Sin resultados</p>
+<div class="msgs" data-resultados>
   {% for p in palabras %}
-  <article class="msg {{ 'listo' if not p.problemas else 'roto' }} {{ '' if p.activa else 'apagada' }}"
+  <article data-catalogo-item="{{ 'activa' if p.activa else 'inactiva' }} {{ 'revision' if p.problemas }}" class="msg {{ 'listo' if not p.problemas else 'roto' }} {{ '' if p.activa else 'apagada' }}"
            data-abre="palabra-{{ p.id }}" role="button" tabindex="0" aria-label="Abrir {{ p.palabra }}">
     <span class="clave">{{ p.palabra }}</span>
     <span class="msg-resumen">{{ p.mensajes[0].texto | truncate(70) if p.mensajes else 'Sin mensajes' }}</span>
@@ -57,7 +53,7 @@
 
 {% for p in palabras %}
 {# --- La ventana de una palabra clave ------------------------------------- #}
-<dialog class="flotante" id="palabra-{{ p.id }}" {{ 'data-abrir-al-cargar' if abierta == p.id }}>
+<dialog class="flotante editor-panel" id="palabra-{{ p.id }}" {{ 'data-abrir-al-cargar' if abierta == p.id }}>
   <div class="cabecera">
     <h2>{{ p.palabra }}</h2>
     <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
@@ -69,72 +65,71 @@
     </ul>
     {% endif %}
 
-    <form method="post" action="/palabras-clave/{{ p.id }}">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <label for="palabra-txt-{{ p.id }}">La palabra que dispara el flujo</label>
-      <div class="linea">
-        <input id="palabra-txt-{{ p.id }}" name="palabra" value="{{ p.palabra }}" required style="flex:1">
-        <button class="mini">Guardar</button>
-      </div>
-      <p class="sub" style="margin:6px 0 0">
-        Tiene que llegar sola y exacta: «{{ p.palabra }}» dispara el flujo,
-        «tengo dudas del {{ p.palabra }}» no. Da igual con mayúsculas o sin ellas.
-      </p>
-    </form>
+    {% set recordatorio_abierto = p.recordatorios | selectattr('id', 'equalto', pieza_abierta) | list %}
+    <div data-pestanas>
+      <nav class="secciones-palabra" aria-label="Palabra clave">
+        {% for clave, texto in [('mensajes','Mensajes'), ('recordatorios','Recordatorios'), ('ajustes','Ajustes')] %}
+        {% set activa = clave == ('recordatorios' if recordatorio_abierto else 'mensajes') %}
+        <button type="button" class="{{ 'activo' if activa }}" aria-pressed="{{ 'true' if activa else 'false' }}"
+                data-pestana="{{ clave }}-{{ p.id }}" aria-controls="{{ clave }}-{{ p.id }}">{{ texto }}</button>
+        {% endfor %}
+      </nav>
+      <section id="mensajes-{{ p.id }}" data-panel {{ 'hidden' if recordatorio_abierto }}>
+        <div class="piezas">
+          {% for pieza in p.mensajes %}{{ pieza_boton(p, pieza, 'Mensaje ' ~ pieza.orden) }}{% else %}
+          <p class="sub" style="margin:0">Sin mensajes.</p>
+          {% endfor %}
+        </div>
+        <form method="post" action="/palabras-clave/{{ p.id }}/pieza" style="margin-top:10px">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="tipo" value="mensaje">
+          <button class="boton mini">Añadir mensaje</button>
+        </form>
+      </section>
+      <section id="recordatorios-{{ p.id }}" data-panel {{ 'hidden' if not recordatorio_abierto }}>
+        <div class="piezas">
+          {% for pieza in p.recordatorios %}{{ pieza_boton(p, pieza, 'Recordatorio ' ~ pieza.orden) }}{% else %}
+          <p class="sub" style="margin:0">Sin recordatorios.</p>
+          {% endfor %}
+        </div>
+        <form method="post" action="/palabras-clave/{{ p.id }}/pieza" style="margin-top:10px">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <input type="hidden" name="tipo" value="recordatorio">
+          <button class="boton mini">Añadir recordatorio</button>
+        </form>
+      </section>
+      <section id="ajustes-{{ p.id }}" data-panel hidden>
+        <form method="post" action="/palabras-clave/{{ p.id }}">
+          <input type="hidden" name="csrf" value="{{ csrf }}">
+          <label for="palabra-txt-{{ p.id }}">Palabra clave exacta</label>
+          <div class="linea">
+            <input id="palabra-txt-{{ p.id }}" name="palabra" value="{{ p.palabra }}" required style="flex:1">
+            <button class="primario">Guardar</button>
+          </div>
+        </form>
+        <hr class="separador">
 
-    <hr class="separador">
-
-    <h3 style="margin-top:0">Sale al instante</h3>
-    <div class="piezas">
-      {% for pieza in p.mensajes %}{{ pieza_boton(p, pieza, 'Mensaje ' ~ pieza.orden) }}{% else %}
-      <p class="sub" style="margin:0">Todavía no tiene mensajes.</p>
-      {% endfor %}
-    </div>
-    <form method="post" action="/palabras-clave/{{ p.id }}/pieza" style="margin-top:10px">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="tipo" value="mensaje">
-      <button class="boton mini">Añadir mensaje</button>
-    </form>
-
-    <hr class="separador">
-
-    <h3 style="margin-top:0">Recordatorios</h3>
-    <p class="sub" style="margin-top:0">
-      Los minutos se cuentan <strong>desde que se disparó la palabra</strong>, no desde
-      el recordatorio anterior. Cada uno tiene que salir después del que va antes.
-    </p>
-    <div class="piezas">
-      {% for pieza in p.recordatorios %}{{ pieza_boton(p, pieza, 'Recordatorio ' ~ pieza.orden) }}{% else %}
-      <p class="sub" style="margin:0">Sin recordatorios: solo salen los mensajes de arriba.</p>
-      {% endfor %}
-    </div>
-    <form method="post" action="/palabras-clave/{{ p.id }}/pieza" style="margin-top:10px">
-      <input type="hidden" name="csrf" value="{{ csrf }}">
-      <input type="hidden" name="tipo" value="recordatorio">
-      <button class="boton mini">Añadir recordatorio</button>
-    </form>
-
-    <hr class="separador">
-
-    <div class="linea">
-      <form method="post" action="/palabras-clave/{{ p.id }}/activa">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="mini">{{ 'Desactivar' if p.activa else 'Activar' }}</button>
-      </form>
-      <form method="post" action="/palabras-clave/{{ p.id }}/revisar">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <button class="mini">Volver a comprobar los adjuntos</button>
-      </form>
-      <span style="flex:1"></span>
-      <button class="icono-accion peligro" data-abre="borrar-palabra-{{ p.id }}"
-              title="Eliminar la palabra clave" aria-label="Eliminar la palabra clave">{{ iconos.icono('basura') }}</button>
+        <div class="linea">
+          <form method="post" action="/palabras-clave/{{ p.id }}/activa">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button class="mini">{{ 'Desactivar' if p.activa else 'Activar' }}</button>
+          </form>
+          <form method="post" action="/palabras-clave/{{ p.id }}/revisar">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button class="mini">Revisar adjuntos</button>
+          </form>
+          <span style="flex:1"></span>
+          <button class="icono-accion peligro" data-abre="borrar-palabra-{{ p.id }}"
+                  title="Eliminar la palabra clave" aria-label="Eliminar la palabra clave">{{ iconos.icono('basura') }}</button>
+        </div>
+      </section>
     </div>
   </div>
 </dialog>
 
 {# --- La ventana de una pieza suelta -------------------------------------- #}
 {% for pieza in p.mensajes + p.recordatorios %}
-<dialog class="flotante" id="pieza-{{ pieza.id }}"
+<dialog class="flotante editor-panel" id="pieza-{{ pieza.id }}"
         {{ 'data-abrir-al-cargar' if abierta == p.id and pieza_abierta == pieza.id }}>
   <div class="cabecera">
     <h2>
@@ -158,16 +153,13 @@
         <span>Enviar este recordatorio</span>
       </label>
 
-      <label for="min-{{ pieza.id }}">Cuándo sale, en minutos desde la palabra clave</label>
+      <label for="min-{{ pieza.id }}">Minutos desde la palabra clave (1–{{ max_minutos }})</label>
       <div class="linea">
         <input id="min-{{ pieza.id }}" name="minutos" type="number" min="1" max="{{ max_minutos }}"
                value="{{ pieza.minutos }}" required style="width:140px">
         <span class="sub" style="margin:0">= {{ pieza.minutos | tiempo }}</span>
       </div>
-      <p class="sub" style="margin:6px 0 14px">
-        Máximo {{ max_minutos }} minutos ({{ max_minutos // 1440 }} días). Más allá no se
-        puede garantizar el envío.
-      </p>
+
       {% endif %}
 
       <label for="texto-{{ pieza.id }}">Texto</label>
@@ -195,10 +187,7 @@
         </div>
       </div>
 
-      <p class="sub" style="margin:10px 0 0">
-        Al guardar se intenta descargar para comprobar que existe y es público. No se
-        guarda ninguna copia: solo se comprueba.
-      </p>
+
 
       <div class="linea" style="justify-content:space-between;margin-top:16px">
         <button class="icono-accion peligro" type="button" data-abre="quitar-pieza-{{ pieza.id }}"
@@ -218,18 +207,12 @@
     <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
   </div>
   <div class="cuerpo">
-    <p style="margin-top:0">
-      Se quita de «{{ p.palabra }}» y no se puede deshacer.
-      {% if pieza.tipo == 'recordatorio' %}
-      A quien ya lo tenga agendado le llegará igual: se canceló la programación futura,
-      no la que ya está en marcha.
-      {% endif %}
-    </p>
+    {% if pieza.tipo == 'recordatorio' %}<p>Los recordatorios ya programados se enviarán.</p>{% endif %}
     <form method="post" action="/palabras-clave/{{ p.id }}/pieza/{{ pieza.id }}/eliminar"
           class="linea" style="justify-content:flex-end">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="mini" type="button" data-cierra>Cancelar</button>
-      <button class="primario">Sí, eliminar</button>
+      <button class="primario peligro">Eliminar</button>
     </form>
   </div>
 </dialog>
@@ -241,14 +224,11 @@
     <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
   </div>
   <div class="cuerpo">
-    <p style="margin-top:0">
-      Se borra con sus mensajes y sus recordatorios, y el bot dejará de reconocer esa
-      palabra. No se puede deshacer. Si solo quieres pararla un tiempo, desactívala.
-    </p>
+    <p>También se eliminarán sus mensajes y recordatorios.</p>
     <form method="post" action="/palabras-clave/{{ p.id }}/eliminar" class="linea" style="justify-content:flex-end">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="mini" type="button" data-cierra>Cancelar</button>
-      <button class="primario">Sí, eliminar</button>
+      <button class="primario peligro">Eliminar</button>
     </form>
   </div>
 </dialog>
@@ -264,10 +244,7 @@
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <label for="palabra">Palabra</label>
       <input id="palabra" name="palabra" required placeholder="examen" style="width:100%">
-      <p class="sub" style="margin:6px 0 16px">
-        Una sola palabra, la que le vas a decir a tus clientes que escriban. No puede
-        repetirse.
-      </p>
+
       <div class="linea" style="justify-content:flex-end">
         <button class="mini" type="button" data-cierra>Cancelar</button>
         <button class="primario">Crear</button>

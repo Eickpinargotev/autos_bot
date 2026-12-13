@@ -2,14 +2,10 @@
 {% block titulo %}Incidencias{% endblock %}
 
 {% block contenido %}
-<h1>Incidencias de envío</h1>
-<p class="sub">
-  Errores que el cliente escaló tras agotar los reintentos. Incluyen el detalle
-  técnico completo para poder arreglar la causa.
-  {% if solo_abiertas %}<a href="/admin/incidencias">Ver todas</a>
-  {% else %}<a href="/admin/incidencias?abiertas=1">Ver solo abiertas</a>{% endif %}
-</p>
-
+<header class="titulo-con-acciones">
+  <h1>Incidencias</h1>
+</header>
+<nav class="filtros" aria-label="Filtro de estado"><a class="boton" href="/admin/incidencias" {% if not solo_abiertas %}aria-current="true"{% endif %}>Todas</a><a class="boton" href="/admin/incidencias?abiertas=1" {% if solo_abiertas %}aria-current="true"{% endif %}>Abiertas</a></nav>
 <div data-vivo="incidencias" data-refrescar="/admin/incidencias/lista{{ '?abiertas=1' if solo_abiertas }}">
   {% include "_incidencias_lista.html" %}
 </div>

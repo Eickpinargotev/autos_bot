@@ -2,15 +2,16 @@
    historial central se desplaza. #}
 {% import "_iconos.html" as iconos %}
 
-<div class="estructura-chat" data-estructura-chat>
+<div class="estructura-chat" data-estructura-chat data-conversacion="{{ canal }}:{{ client_id }}">
   <header class="cabecera-chat">
     <button type="button" class="mini volver-conversaciones" data-conv-volver>← Conversaciones</button>
     <div class="identidad-chat">
-      <strong>{{ resumen.nombre or client_id }}</strong>
+      <strong tabindex="-1">{{ resumen.nombre or client_id }}</strong>
       {% if resumen.nombre %}<span>{{ client_id }}</span>{% endif %}
       <span class="pastilla">{{ canal }}</span>
     </div>
     <div class="estados-chat">
+      {% if not bloqueo_permanente and not bloqueo_temporal %}<span class="solo-lector">IA disponible</span>{% endif %}
       {% if canal == 'whatsapp' %}
         {% if bloqueo_temporal %}
         <span class="pastilla alerta" data-pausa-ia title="{{ bloqueo_temporal.reason or '' }}">
@@ -20,16 +21,23 @@
         {% endif %}
         {% if bloqueo_permanente %}
         <span class="pastilla alerta">IA bloqueada</span>
+        {% endif %}
+      {% endif %}
+      <details class="opciones">
+        <summary class="boton" aria-label="Opciones del chat">{{ iconos.icono('mas') }}</summary>
+        <div class="opciones-lista">
+      {% if canal == 'whatsapp' %}
+        {% if bloqueo_permanente %}
         <form method="post" action="/conversaciones/{{ canal }}/{{ client_id }}/bloqueo/eliminar"
               data-conv-accion="bloqueo">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="mini">Permitir respuestas</button>
+          <button class="mini">Quitar bloqueo permanente</button>
         </form>
         {% else %}
         <form method="post" action="/conversaciones/{{ canal }}/{{ client_id }}/bloqueo"
               data-conv-accion="bloqueo">
           <input type="hidden" name="csrf" value="{{ csrf }}">
-          <button class="mini">No responder más</button>
+          <button class="mini">Bloquear IA</button>
         </form>
         {% endif %}
       {% endif %}
@@ -39,10 +47,12 @@
         <button class="mini">Descargar diagnóstico</button>
       </form>
       {% endif %}
-      <button class="icono-accion peligro" data-abre="borrar-conversacion"
+      <button class="peligro" type="button" data-abre="borrar-conversacion"
               title="Eliminar esta conversación" aria-label="Eliminar esta conversación">
-        {{ iconos.icono('basura') }}
+        Eliminar conversación
       </button>
+        </div>
+      </details>
     </div>
   </header>
 
@@ -72,9 +82,9 @@
     <div class="compositor-fila">
       <textarea id="respuesta-{{ client_id }}" name="texto" rows="2" maxlength="4000"
                 required placeholder="Escribe tu respuesta…"></textarea>
-      <button class="primario">Enviar</button>
+      <button type="submit" class="primario">Enviar</button>
     </div>
-    <span class="sub">Al enviar, la IA se pausará 12 días en este chat.</span>
+    <small class="pausa-manual">Enviar pausa la IA durante 12 días</small>
   </form>
   {% endif %}
 </div>
@@ -90,7 +100,7 @@
           class="linea" style="justify-content:flex-end" data-conv-accion="eliminar">
       <input type="hidden" name="csrf" value="{{ csrf }}">
       <button class="mini" type="button" data-cierra>Cancelar</button>
-      <button class="primario">Sí, eliminar</button>
+      <button class="primario peligro">Eliminar</button>
     </form>
   </div>
 </dialog>

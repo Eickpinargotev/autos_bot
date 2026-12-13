@@ -1,10 +1,11 @@
 """Envíos manuales: preparar una tanda y verla avanzar."""
 
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, Request
-from fastapi.responses import RedirectResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 
 from src.core import security
 from src.core.plantillas import render, render_fragmento
@@ -33,17 +34,37 @@ def formulario(request: Request, usuario=Depends(security.requiere_negocio)):
     solo al cambiar de categoría: recargar la página por elegir entre tres
     opciones sería perder lo que ya se escribió en la lista de números.
     """
-    return render(
-        request,
-        "enviar.html",
-        usuario,
+    return _formulario_envio(request, usuario)
+
+
+def _formulario_envio(request, usuario, valores=None, error="", status=200):
+    proyecto_id = _proyecto_id(usuario)
+    respuesta = render(
+        request, "enviar.html", usuario,
         categorias=svc_envios.CATEGORIAS,
-        opciones={
-            clave: svc_envios.opciones(_proyecto_id(usuario), clave)
-            for clave in svc_envios.CATEGORIAS
-        },
+        opciones={clave: svc_envios.opciones(proyecto_id, clave) for clave in svc_envios.CATEGORIAS},
         canales=mensajeria.CANALES,
+        valores=valores or {},
+        error_envio=error,
     )
+    respuesta.status_code = status
+    return respuesta
+
+
+@router.post("/enviar/destinatarios")
+def validar_destinatarios(
+    request: Request, destinos: str = Form(""), csrf: str = Form(""),
+    usuario=Depends(security.requiere_negocio),
+):
+    security.verificar_csrf(request, csrf)
+    _proyecto_id(usuario)
+    validos, rechazados = svc_envios.numeros(destinos)
+    total = sum(bool(linea.strip()) for linea in destinos.replace(",", "\n").splitlines())
+    return JSONResponse({
+        "validos": len(validos),
+        "rechazados": len(rechazados),
+        "repetidos": total - len(validos) - len(rechazados),
+    })
 
 
 @router.post("/enviar")
@@ -54,12 +75,22 @@ def encolar(
     canal: str = Form(...),
     destinos: str = Form(""),
     empieza_en: str = Form(""),
+    momento: str = Form(""),
     csrf: str = Form(""),
     usuario=Depends(security.requiere_negocio),
 ):
     """Crea la sesión de envío. El bot la va soltando a su ritmo."""
     security.verificar_csrf(request, csrf)
 
+    valores = dict(categoria=categoria, referencia_id=referencia_id, canal=canal,
+                   destinos=destinos, empieza_en=empieza_en, momento=momento)
+
+    def error_formulario(detalle):
+        if momento:
+            return _formulario_envio(request, usuario, valores, detalle, 422)
+        return RedirectResponse(url=f"/enviar?error={quote(detalle)}", status_code=303)
+
+    proyecto_id = _proyecto_id(usuario)
     validos, rechazados = svc_envios.numeros(destinos)
     if not validos:
         detalle = (
@@ -67,20 +98,32 @@ def encolar(
             if rechazados
             else "Escribe al menos un número, uno por línea."
         )
-        return RedirectResponse(url=f"/enviar?error={quote(detalle)}", status_code=303)
+        return error_formulario(detalle)
 
     try:
+        fecha = _momento(empieza_en)
+        if momento not in {"", "ahora", "programar"}:
+            raise ValueError("Selecciona cuándo enviar.")
+        if momento == "programar":
+            if fecha is None or fecha.tzinfo is not None:
+                raise ValueError("Selecciona la fecha y la hora del envío.")
+            zona = ZoneInfo(usuario["_proyecto"].get("zona_horaria") or "UTC")
+            fecha = fecha.replace(tzinfo=zona)
+            if fecha.timestamp() <= datetime.now(zona).timestamp():
+                raise ValueError("Selecciona una fecha futura.")
+        elif momento == "ahora":
+            fecha = None
         lote = svc_envios.crear_lote(
-            proyecto_id=_proyecto_id(usuario),
+            proyecto_id=proyecto_id,
             categoria=categoria,
             referencia_id=referencia_id,
             canal=canal,
             destinos=validos,
             usuario=usuario["usuario"],
-            empieza_en=_momento(empieza_en),
+            empieza_en=fecha,
         )
     except ValueError as e:
-        return RedirectResponse(url=f"/enviar?error={quote(str(e))}", status_code=303)
+        return error_formulario(str(e))
 
     aviso = f"{len(validos)} envío(s) en cola."
     if rechazados:
@@ -178,19 +221,30 @@ def eliminar(
 
 @router.post("/envios/mensaje/{envio_id}/reintentar")
 def reintentar(
-    request: Request, envio_id: int, csrf: str = Form(""), usuario=Depends(security.requiere_negocio)
+    request: Request, envio_id: int, csrf: str = Form(""),
+    lote: int | None = Form(None), fallidos: str = Form(""),
+    usuario=Depends(security.requiere_negocio),
 ):
     security.verificar_csrf(request, csrf)
     ok, mensaje = mensajeria.reintentar(_proyecto_id(usuario), envio_id)
     clave = "aviso" if ok else "error"
-    return RedirectResponse(url=f"/envios?{clave}={quote(mensaje)}", status_code=303)
+    return _volver_al_envio(clave, mensaje, lote, fallidos)
 
 
 @router.post("/envios/mensaje/{envio_id}/reportar")
 def reportar(
-    request: Request, envio_id: int, csrf: str = Form(""), usuario=Depends(security.requiere_negocio)
+    request: Request, envio_id: int, csrf: str = Form(""),
+    lote: int | None = Form(None), fallidos: str = Form(""),
+    usuario=Depends(security.requiere_negocio),
 ):
     security.verificar_csrf(request, csrf)
     ok, mensaje = mensajeria.reportar(_proyecto_id(usuario), envio_id, usuario["usuario"])
     clave = "aviso" if ok else "error"
-    return RedirectResponse(url=f"/envios?{clave}={quote(mensaje)}", status_code=303)
+    return _volver_al_envio(clave, mensaje, lote, fallidos)
+
+
+def _volver_al_envio(clave, mensaje, lote, fallidos):
+    url = f"/envios?{clave}={quote(mensaje)}"
+    if lote is not None:
+        url += f"&lote={lote}&fallidos={1 if fallidos == '1' else 0}#lote-{lote}"
+    return RedirectResponse(url=url, status_code=303)

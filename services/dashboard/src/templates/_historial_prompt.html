@@ -16,8 +16,9 @@
     <div class="version-prompt-pie">
       <span class="sub">{{ version.creado_por or 'Sistema' }}</span>
       {% if not version.activa and version.contenido | trim %}
-      <form method="post" action="/agente/prompts/{{ tipo }}/{{ version.version }}/activar">
-        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="mini" type="submit">Rollback</button>
+      <form method="post" action="/agente/prompts/{{ tipo }}/{{ version.version }}/activar"
+            data-confirmar="¿Restaurar versión {{ version.version }}?" data-impacto="Se activará como una nueva versión.">
+        <input type="hidden" name="csrf" value="{{ csrf }}"><button class="mini" type="submit">Restaurar versión</button>
       </form>
       {% endif %}
     </div>

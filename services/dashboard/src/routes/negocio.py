@@ -644,12 +644,14 @@ def reportes_lista(request: Request, usuario=Depends(security.requiere_negocio))
 
 @router.post("/reportes/{reporte_id}/revisado")
 def marcar_reporte(
-    request: Request, reporte_id: int, csrf: str = Form(""), usuario=Depends(security.requiere_negocio)
+    request: Request, reporte_id: int, csrf: str = Form(""),
+    pendientes: str = Form(""), usuario=Depends(security.requiere_negocio)
 ):
     security.verificar_csrf(request, csrf)
     proyecto = _proyecto_del_usuario(usuario)
     trazabilidad.marcar_reporte_revisado(proyecto["id"], reporte_id)
-    return RedirectResponse(url=f"/reportes?aviso={quote('Reporte marcado como revisado')}", status_code=303)
+    filtro = "pendientes=1&" if pendientes == "1" else ""
+    return RedirectResponse(url=f"/reportes?{filtro}aviso=Reporte+revisado", status_code=303)
 
 
 # --- Base de conocimiento del agente ------------------------------------------
@@ -657,11 +659,17 @@ def marcar_reporte(
 @router.get("/conocimiento")
 def conocimiento(request: Request, usuario=Depends(security.requiere_negocio)):
     busqueda = request.query_params.get("q", "")
+    estado = request.query_params.get("estado", "")
+    chunks = trazabilidad.listar_chunks(_proyecto_del_usuario(usuario)["id"], busqueda)
+    if estado in {"activo", "inactivo"}:
+        chunks = [contenido for contenido in chunks if bool(contenido["activo"]) == (estado == "activo")]
+    elif estado == "extenso":
+        chunks = [contenido for contenido in chunks if contenido["demasiado_largo"]]
     return render(
         request,
         "rag.html",
         usuario,
-        chunks=trazabilidad.listar_chunks(_proyecto_del_usuario(usuario)["id"], busqueda),
+        chunks=chunks,
         busqueda=busqueda,
         limite=trazabilidad.LIMITE_CHUNK,
     )

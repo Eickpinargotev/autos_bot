@@ -2,18 +2,10 @@
 {% block titulo %}Reportes{% endblock %}
 
 {% block contenido %}
-<h1>Reportes al asesor</h1>
-<p class="sub">
-  Conversaciones que el bot derivó a una persona. Lo que falta por atender va
-  arriba, y lo más reciente primero. Al marcar uno como revisado baja al final y
-  <strong>se borra solo después de {{ retencion_dias }} día{% if retencion_dias != 1 %}s{% endif %}</strong>.
-  Si no se revisa, <strong>expira después de {{ retencion_pendientes_dias }} días</strong> desde su creación.
-  {% if solo_pendientes %}<a href="/reportes">Ver todos</a>
-  {% else %}<a href="/reportes?pendientes=1">Ver solo sin revisar</a>{% endif %}
-</p>
-
-{# El filtro viaja en la URL del refresco: si estás viendo solo los pendientes,
-   lo que llegue solo tiene que seguir siendo esa lista y no la completa. #}
+<header class="titulo-con-acciones">
+  <h1>Reportes</h1>
+</header>
+<nav class="filtros" aria-label="Filtro de estado"><a class="boton" href="/reportes" {% if not solo_pendientes %}aria-current="true"{% endif %}>Todos</a><a class="boton" href="/reportes?pendientes=1" {% if solo_pendientes %}aria-current="true"{% endif %}>Pendientes</a></nav>
 <div data-vivo="reportes" data-refrescar="/reportes/lista{{ '?pendientes=1' if solo_pendientes }}">
   {% include "_reportes_lista.html" %}
 </div>

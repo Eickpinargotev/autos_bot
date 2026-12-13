@@ -2,19 +2,13 @@
 {% block titulo %}Prompts de los agentes{% endblock %}
 
 {% block contenido %}
-<section class="cabecera-prompts">
-  <div class="acento-prompts" aria-hidden="true"></div>
-  <div class="titulo-con-acciones titulo-prompts">
-    <div>
-      <h1>Ajustar agentes IA</h1>
-      <p class="sub">Configura y ajusta el comportamiento de cada agente de forma independiente.</p>
-    </div>
-    <div class="acciones-cabecera">
-      <a class="boton mini" href="/agente/prompts.json" download>Descargar prompts</a>
-      <button type="button" class="mini" data-abre="importar-prompts">Cargar prompts</button>
-    </div>
+<header class="titulo-con-acciones">
+  <h1>Prompts</h1>
+  <div class="acciones-cabecera">
+    <a class="boton" href="/agente/prompts.json" download>Descargar prompts</a>
+    <button type="button" data-abre="importar-prompts">Cargar prompts</button>
   </div>
-</section>
+</header>
 
 <dialog class="flotante" id="importar-prompts">
   <div class="cabecera">
@@ -23,7 +17,7 @@
   </div>
   <form class="cuerpo" method="post" enctype="multipart/form-data" action="/agente/prompts/importar">
     <input type="hidden" name="csrf" value="{{ csrf }}">
-    <p>Selecciona un JSON descargado de este proyecto. Los textos que cambien se activarán como nuevas versiones y podrás restaurar las anteriores desde Historial.</p>
+
     <label for="archivo-prompts">Archivo JSON</label>
     <input id="archivo-prompts" type="file" name="archivo" accept=".json,application/json" required>
     <footer class="pie-dialogo-prompt">
@@ -33,48 +27,41 @@
   </form>
 </dialog>
 
-<section class="panel panel-prompts">
-  <div class="rejilla-agentes">
-  {% for tipo in tipos %}
-    {% set datos = prompts[tipo] %}
-    {% set activa = datos.activa %}
-    <article class="tarjeta-agente">
-      <header class="tarjeta-agente-cabecera">
-        <div>
-          <h2>{{ datos.meta.nombre }}</h2>
-          <p>{{ datos.meta.codigo }}</p>
-        </div>
-        {% if tipo == 'recordatorio' and not config_recordatorios.habilitado %}
+<div class="panel tabla-scroll tabla-adaptable">
+  <table role="table">
+    <thead role="rowgroup"><tr role="row">
+      <th scope="col" role="columnheader">Agente</th>
+      <th scope="col" role="columnheader">Estado</th>
+      <th scope="col" role="columnheader">Versión</th>
+      <th scope="col" role="columnheader">Acciones</th>
+    </tr></thead>
+    <tbody role="rowgroup">
+    {% for tipo in tipos %}
+      {% set datos = prompts[tipo] %}
+      {% set activa = datos.activa %}
+      <tr role="row">
+        <td role="cell"><strong>{{ datos.meta.nombre }}</strong> <span class="meta-agente">{{ datos.meta.codigo }}</span></td>
+        <td role="cell" data-etiqueta="Estado">
+          {% if tipo == 'recordatorio' and not config_recordatorios.habilitado %}
           <span class="estado-agente inactivo">Inactivo</span>
-        {% else %}
-          <span class="estado-agente">Activo</span>
-        {% endif %}
-      </header>
-      <div class="tarjeta-agente-cuerpo">
-        <p class="descripcion-agente">{{ datos.meta.descripcion }}</p>
-        <div class="meta-agente">
-          <span>v{{ activa.version }}</span>
-          <span>Actualizado: {{ activa.creado_en | fecha if activa.creado_en else 'versión inicial' }}</span>
-        </div>
-        <div class="acciones-agente">
-          <button type="button" class="mini boton-con-icono" data-abre="historial-{{ tipo }}"
-                  data-carga="/agente/prompts/{{ tipo }}/historial" data-carga-en="historial-{{ tipo }}-contenido">
-            <span aria-hidden="true">◷</span> Historial
-          </button>
-          <button type="button" class="mini boton-con-icono" data-abre="editar-{{ tipo }}">
-            <span aria-hidden="true">✎</span> Editar
-          </button>
-        </div>
-      </div>
-    </article>
-  {% endfor %}
-  </div>
-</section>
+          {% else %}<span class="estado-agente">Activo</span>{% endif %}
+        </td>
+        <td role="cell" data-etiqueta="Versión">v{{ activa.version }}</td>
+        <td role="cell" class="acciones">
+          <button type="button" class="mini" data-abre="editar-{{ tipo }}">Editar</button>
+          <button type="button" class="mini" data-abre="historial-{{ tipo }}"
+                  data-carga="/agente/prompts/{{ tipo }}/historial" data-carga-en="historial-{{ tipo }}-contenido">Historial</button>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
 
 {% for tipo in tipos %}
   {% set datos = prompts[tipo] %}
   {% set activa = datos.activa %}
-  <dialog class="flotante dialogo-prompt" id="editar-{{ tipo }}">
+  <dialog class="flotante editor-panel dialogo-prompt" id="editar-{{ tipo }}">
     <div class="cabecera">
       <div>
         <h2>Editar agente: {{ datos.meta.nombre }}</h2>
@@ -83,54 +70,9 @@
       <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
     </div>
     <div class="cuerpo">
-      <p class="aviso-contrato">
-        {% if tipo == 'rag' %}
-        Edita las instrucciones para redactar las respuestas del RAG. La consulta del cliente,
-        el historial, la información recuperada y el formato JSON se agregan automáticamente.
-        {% else %}
-        Edita el playbook completo de este agente. El contrato de seguridad, el esquema JSON
-        y el catálogo técnico se agregan automáticamente y permanecen protegidos.
-        {% endif %}
-      </p>
-
       {% if tipo == 'recordatorio' %}
-      <form method="post" action="/agente/recordatorios/configuracion" class="config-recordatorio-modal">
-        <input type="hidden" name="csrf" value="{{ csrf }}">
-        <label class="switch">
-          <input type="checkbox" name="habilitado" value="1"
-                 {% if config_recordatorios.habilitado %}checked{% endif %}>
-          <span class="switch-pista"><span class="switch-bola"></span></span>
-          <span>Recordatorios automáticos activos</span>
-        </label>
-        <div class="intervalo-modal">
-          <label>
-            Intervalo
-            <input type="number" name="cantidad" min="1" required
-                   value="{{ config_recordatorios.cantidad }}">
-          </label>
-          <label>
-            Unidad
-            <select name="unidad">
-              <option value="minutos" {% if config_recordatorios.unidad == 'minutos' %}selected{% endif %}>minutos</option>
-              <option value="horas" {% if config_recordatorios.unidad == 'horas' %}selected{% endif %}>horas</option>
-            </select>
-          </label>
-          <label>
-            Cantidad máxima
-            <select name="maximo_recordatorios">
-              {% for numero in range(1, 6) %}
-              <option value="{{ numero }}" {% if config_recordatorios.maximo_recordatorios == numero %}selected{% endif %}>
-                {{ numero }} {{ 'recordatorio' if numero == 1 else 'recordatorios' }}
-              </option>
-              {% endfor %}
-            </select>
-          </label>
-          <button class="mini" type="submit">Guardar configuración</button>
-        </div>
-        <p class="sub">Si el cliente responde, cualquier recordatorio pendiente se cancela.</p>
-      </form>
+      <a class="boton" href="/mensajes?configuracion=1&amp;seccion=cfg-seguimiento">Configurar seguimiento</a>
       {% endif %}
-
       <form method="post" action="/agente/prompts/{{ tipo }}" class="formulario-prompt">
         <input type="hidden" name="csrf" value="{{ csrf }}">
         <label for="prompt-{{ tipo }}">Instrucción (prompt) <span class="requerido">*</span></label>
@@ -148,41 +90,6 @@
     <div id="historial-{{ tipo }}-contenido"><p class="sub">Cargando…</p></div>
   </dialog>
 
-  {% if false %}
-  <dialog class="flotante ancha historial-dialogo" id="historial-anterior-{{ tipo }}">
-    <div class="cabecera">
-      <div>
-        <h2>Historial: {{ datos.meta.nombre }}</h2>
-        <p class="sub codigo-dialogo">Cada rollback crea una versión nueva y conserva las anteriores.</p>
-      </div>
-      <button class="cerrar" type="button" data-cierra aria-label="Cerrar">×</button>
-    </div>
-    <div class="cuerpo lista-versiones-prompt">
-      {% for version in datos.historial %}
-      <article class="version-prompt {% if version.activa %}actual{% endif %}">
-        <div class="version-prompt-cabecera">
-          <div>
-            <strong>Versión {{ version.version }}</strong>
-            {% if version.activa %}<span class="pastilla">Actual</span>{% endif %}
-          </div>
-          <span class="sub">{{ version.creado_en | fecha }}</span>
-        </div>
-        <p>{{ version.contenido | truncate(360) }}</p>
-        <div class="version-prompt-pie">
-          <span class="sub">{{ version.creado_por or 'Sistema' }}</span>
-          {% if not version.activa and version.contenido | trim %}
-          <form method="post" action="/agente/prompts/{{ tipo }}/{{ version.version }}/activar">
-            <input type="hidden" name="csrf" value="{{ csrf }}">
-            <button class="mini" type="submit">Rollback</button>
-          </form>
-          {% endif %}
-        </div>
-      </article>
-      {% else %}
-      <p class="vacio">Todavía no hay versiones para este agente.</p>
-      {% endfor %}
-    </div>
-  </dialog>
-  {% endif %}
+
 {% endfor %}
 {% endblock %}
