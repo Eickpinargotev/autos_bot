@@ -78,21 +78,26 @@ BEGIN
 
     -- Si dos hilos ya tienen la misma entrega visible, no unirlos
     -- automáticamente. El identificador del proveedor permite revisar esa colisión.
-    DELETE FROM whatsapp_movimientos a
-    WHERE EXISTS (
-        SELECT 1 FROM conversation_messages origen
-        JOIN conversation_messages destino
-          ON (destino.proyecto_id, destino.canal, destino.correlation_id, destino.direction) =
-             (origen.proyecto_id, origen.canal, origen.correlation_id, origen.direction)
-        WHERE (origen.proyecto_id, origen.canal, origen.client_id) = (a.proyecto_id, 'whatsapp', a.lid)
-          AND origen.direction IN ('inbound', 'outbound') AND origen.correlation_id <> ''
-          AND (destino.client_id = a.telefono OR EXISTS (
-              SELECT 1 FROM whatsapp_identidades otro
-              WHERE (otro.proyecto_id, otro.lid, otro.telefono) =
-                    (a.proyecto_id, destino.client_id, a.telefono)
-                AND otro.lid <> a.lid AND NOT otro.ambiguo
-          ))
-    );
+    WITH destinos AS MATERIALIZED (
+        SELECT DISTINCT proyecto_id, telefono FROM whatsapp_movimientos
+    ), identidades AS MATERIALIZED (
+        SELECT proyecto_id, telefono, telefono AS client_id FROM destinos
+        UNION
+        SELECT i.proyecto_id, i.telefono, i.lid FROM whatsapp_identidades i
+        JOIN destinos d USING (proyecto_id, telefono)
+        WHERE NOT i.ambiguo
+    ), colisiones AS (
+        SELECT i.proyecto_id, i.telefono, m.direction, m.correlation_id,
+               array_agg(DISTINCT i.client_id) AS clientes
+        FROM identidades i JOIN conversation_messages m
+          ON (m.proyecto_id, m.canal, m.client_id) = (i.proyecto_id, 'whatsapp', i.client_id)
+        WHERE m.direction IN ('inbound', 'outbound') AND m.correlation_id <> ''
+        GROUP BY i.proyecto_id, i.telefono, m.direction, m.correlation_id
+        HAVING count(DISTINCT i.client_id) > 1
+    )
+    DELETE FROM whatsapp_movimientos a USING colisiones c
+    WHERE (a.proyecto_id, a.telefono) = (c.proyecto_id, c.telefono)
+      AND a.lid = ANY(c.clientes);
 
     INSERT INTO whatsapp_historial_reubicado (mensaje_id, proyecto_id, lid, telefono)
     SELECT m.id, a.proyecto_id, a.lid, a.telefono
