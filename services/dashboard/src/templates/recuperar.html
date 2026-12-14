@@ -14,11 +14,11 @@
   {% if paso == 'confirmar' %}
 
 
-    <form method="post" action="/recuperar/confirmar">
+    <form method="post" action="/recuperar/confirmar" data-formulario-password>
       <input type="hidden" name="usuario" value="{{ usuario_pedido }}">
       <label for="codigo">Código de Telegram</label>
       <input id="codigo" name="codigo" inputmode="numeric" autocomplete="one-time-code" autofocus required>
-      <label for="nueva">Contraseña nueva (mínimo 10 caracteres)</label>
+      <label for="nueva">Contraseña nueva (10 a 128 caracteres)</label>
       <input id="nueva" name="nueva" type="password" autocomplete="new-password" minlength="10" required>
       <label for="repetir">Repite la nueva</label>
       <input id="repetir" name="repetir" type="password" autocomplete="new-password" minlength="10" required>

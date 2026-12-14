@@ -65,24 +65,25 @@ def solicitar(usuario: str, ip: str = "") -> tuple[bool, str]:
         return False, generico
 
     codigo = _generar_codigo()
-    # Un código nuevo deja sin efecto los anteriores: si no, varios códigos
-    # válidos a la vez amplían la ventana de un atacante sin ningún beneficio.
-    pool.ejecutar(
-        "UPDATE codigos_recuperacion SET usado_en = NOW() WHERE usuario_id = %s AND usado_en IS NULL",
-        (cuenta["id"],),
-    )
-    pool.ejecutar(
-        """
-        INSERT INTO codigos_recuperacion (usuario_id, codigo_hash, expira_en, ip)
-        VALUES (%s, %s, %s, %s)
-        """,
-        (
-            cuenta["id"],
-            security.hashear_password(codigo),
-            datetime.now(timezone.utc) + timedelta(minutes=settings.RECUPERACION_CODIGO_MINUTOS),
-            ip[:64],
-        ),
-    )
+    codigo_hash = security.hashear_password(codigo)
+    with pool.conexion(autocommit=False) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT id FROM dashboard_usuarios WHERE id = %s AND activo AND rol = %s FOR UPDATE",
+            (cuenta["id"], security.ROL_ADMIN),
+        )
+        if not cur.fetchone():
+            return False, generico
+        cur.execute(
+            "UPDATE codigos_recuperacion SET usado_en = NOW() WHERE usuario_id = %s AND usado_en IS NULL",
+            (cuenta["id"],),
+        )
+        cur.execute(
+            """INSERT INTO codigos_recuperacion (usuario_id, codigo_hash, expira_en, ip)
+               VALUES (%s, %s, %s, %s)""",
+            (cuenta["id"], codigo_hash,
+             datetime.now(timezone.utc) + timedelta(minutes=settings.RECUPERACION_CODIGO_MINUTOS),
+             ip[:64]),
+        )
 
     if not _enviar_por_telegram(cuenta["usuario"], codigo):
         return False, (
@@ -127,8 +128,10 @@ def _codigo_vigente(usuario_id: int) -> dict[str, Any] | None:
 
 def confirmar(usuario: str, codigo: str, password_nueva: str) -> tuple[bool, str]:
     """Valida el código y, si es correcto, cambia la contraseña."""
-    if len(password_nueva) < 10:
-        return False, "La contraseña debe tener al menos 10 caracteres."
+    try:
+        security.validar_password_nueva(password_nueva)
+    except ValueError as error:
+        return False, str(error)
 
     cuenta = pool.consultar_uno(
         "SELECT id, rol, activo FROM dashboard_usuarios WHERE usuario = %s",
@@ -154,13 +157,10 @@ def confirmar(usuario: str, codigo: str, password_nueva: str) -> tuple[bool, str
             return False, "Código incorrecto. Se agotaron los intentos; pide uno nuevo."
         return False, f"Código incorrecto. Te quedan {restantes} intento(s)."
 
-    pool.ejecutar("UPDATE codigos_recuperacion SET usado_en = NOW() WHERE id = %s", (vigente["id"],))
-
     from src.services import usuarios
 
-    # `cambiar_password` cierra todas las sesiones abiertas: si la cuenta se está
-    # recuperando, cualquier sesión existente es sospechosa.
-    usuarios.cambiar_password(cuenta["id"], password_nueva)
-    # A partir de aquí manda la base, no el `.env`: ver `usuarios.sincronizar_admin`.
-    usuarios.marcar_password_fuera_del_entorno()
+    try:
+        usuarios.cambiar_password(cuenta["id"], password_nueva, codigo_id=vigente["id"], desde_panel=True)
+    except usuarios.CredencialDesactualizada:
+        return False, invalido
     return True, "Contraseña actualizada. Ya puedes ingresar."

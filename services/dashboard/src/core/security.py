@@ -9,6 +9,8 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import bcrypt
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError
 from fastapi import HTTPException, Request
 
 from src.core.config import settings
@@ -25,30 +27,54 @@ ROL_CLIENTE = ROL_NEGOCIO
 
 # --- Contraseñas -------------------------------------------------------------
 
+_ARGON2 = PasswordHasher(time_cost=2, memory_cost=19 * 1024, parallelism=1)
+_HASH_FICTICIO = _ARGON2.hash(secrets.token_urlsafe(32))
+
+
+def validar_password_nueva(password: str) -> None:
+    if len(password) < 10:
+        raise ValueError("La contraseña debe tener al menos 10 caracteres.")
+    if len(password) > 128:
+        raise ValueError("La contraseña admite hasta 128 caracteres.")
+
+
 def hashear_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
+    return _ARGON2.hash(password)
 
 
 def verificar_password(password: str, password_hash: str) -> bool:
     try:
-        return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
-    except (ValueError, TypeError):
-        # Hash corrupto o vacío: se trata como credencial inválida, no como error.
+        if password_hash.startswith("$2"):
+            return bcrypt.checkpw(password.encode("utf-8"), password_hash.encode("utf-8"))
+        return _ARGON2.verify(password_hash, password)
+    except (ValueError, TypeError, InvalidHashError, VerificationError):
         return False
+
+
+def verificar_cuenta_inexistente(password: str) -> None:
+    verificar_password(password, _HASH_FICTICIO)
 
 
 # --- Sesiones ----------------------------------------------------------------
 
-def crear_sesion(usuario_id: int, ip: str = "", user_agent: str = "") -> str:
+def crear_sesion(
+    usuario_id: int, ip: str = "", user_agent: str = "", *,
+    hash_autenticado: str | None = None,
+) -> str | None:
     token = secrets.token_urlsafe(32)[:64]
     expira = datetime.now(timezone.utc) + timedelta(hours=settings.SESSION_TTL_HOURS)
-    pool.ejecutar(
-        """
-        INSERT INTO dashboard_sesiones (token, usuario_id, expira_en, ip, user_agent)
-        VALUES (%s, %s, %s, %s, %s)
-        """,
-        (token, usuario_id, expira, ip[:64], (user_agent or "")[:500]),
-    )
+    with pool.conexion(autocommit=False) as conn, conn, conn.cursor() as cur:
+        # Serializa el inicio de sesión con los cambios de contraseña.
+        cur.execute("SELECT password_hash FROM dashboard_usuarios WHERE id = %s AND activo FOR UPDATE",
+                    (usuario_id,))
+        cuenta = cur.fetchone()
+        if not cuenta or (hash_autenticado is not None and cuenta[0] != hash_autenticado):
+            return None
+        cur.execute(
+            """INSERT INTO dashboard_sesiones (token, usuario_id, expira_en, ip, user_agent)
+               VALUES (%s, %s, %s, %s, %s)""",
+            (token, usuario_id, expira, ip[:64], (user_agent or "")[:500]),
+        )
     return token
 
 

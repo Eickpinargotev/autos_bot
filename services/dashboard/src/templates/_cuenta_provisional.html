@@ -1,11 +1,14 @@
 {% extends "base.html" %}
-{% block titulo %}Cuenta creada{% endblock %}
+{% block titulo %}Contraseña provisional{% endblock %}
 {% block contenido %}
 <section class="panel">
-  <h1>Cuenta creada para {{ negocio.nombre }}</h1>
+  <h1>Contraseña provisional</h1>
   <p>Usuario <strong>{{ cuenta_nueva }}</strong></p>
-  <p>Contraseña provisional <code>{{ password_provisional }}</code></p>
-  <p>Guarda la contraseña antes de salir. La persona deberá cambiarla al entrar por primera vez.</p>
-  <a class="boton" href="/admin/negocios/{{ negocio.id }}?seccion=cuentas">Volver al proyecto</a>
+  <div class="linea" data-credencial-provisional>
+    <code>{{ password_provisional }}</code>
+    <button type="button" data-copiar="{{ password_provisional }}">Copiar contraseña</button>
+  </div>
+  <p>Cópiala antes de salir. La cuenta deberá cambiarla al ingresar.</p>
+  <a class="boton" href="{{ volver }}">Continuar</a>
 </section>
 {% endblock %}

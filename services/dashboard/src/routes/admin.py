@@ -5,6 +5,7 @@ Todas las rutas de este módulo dependen de `requiere_admin`. Un `cliente` recib
 """
 
 import json
+import logging
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Request
@@ -21,6 +22,8 @@ from src.services import (
     mensajeria,
     usuarios,
 )
+
+log = logging.getLogger("uvicorn.error.autenticacion")
 
 router = APIRouter(prefix="/admin")
 
@@ -270,12 +273,10 @@ def negocio_cuenta_crear(
         cuenta = usuarios.crear_para_proyecto(negocio_id, nombre, password)
     except ValueError as error:
         return _volver_a_cuentas(negocio_id, error=str(error))
-    respuesta = render(
-        request, "_cuenta_provisional.html", usuario,
-        negocio=negocio, cuenta_nueva=cuenta["usuario"], password_provisional=password,
+    return _mostrar_password_provisional(
+        request, usuario, cuenta["usuario"], password,
+        volver=f"/admin/negocios/{negocio_id}?seccion=cuentas",
     )
-    respuesta.headers["Cache-Control"] = "no-store"
-    return respuesta
 
 
 @router.post("/negocios/{negocio_id}/cuenta/renombrar")
@@ -392,10 +393,17 @@ def listar_usuarios(request: Request, usuario=Depends(security.requiere_admin)):
         cuentas=usuarios.listar(),
         suplantaciones=usuarios.historial_suplantacion(20),
         password_fuera_del_entorno=usuarios.password_fuera_del_entorno(),
-        # Se muestran una sola vez, justo después de generarlas.
-        nueva_cuenta=request.query_params.get("nueva_cuenta", ""),
-        nueva_password=request.query_params.get("nueva_password", ""),
     )
+
+
+def _mostrar_password_provisional(request, administrador, nombre, password, *, volver="/admin/usuarios"):
+    respuesta = render(
+        request, "_cuenta_provisional.html", administrador,
+        cuenta_nueva=nombre, password_provisional=password, volver=volver,
+    )
+    respuesta.headers["Cache-Control"] = "no-store"
+    respuesta.headers["Referrer-Policy"] = "no-referrer"
+    return respuesta
 
 
 @router.post("/usuarios")
@@ -421,13 +429,7 @@ def crear_usuario(
     except ValueError as e:
         return RedirectResponse(url=f"/admin/usuarios?error={e}", status_code=303)
 
-    return RedirectResponse(
-        url=(
-            f"/admin/usuarios?nueva_cuenta={nombre.strip()}&nueva_password={password}"
-            "&aviso=Usuario creado. Cópiale la contraseña ahora: no se vuelve a mostrar."
-        ),
-        status_code=303,
-    )
+    return _mostrar_password_provisional(request, usuario, nombre.strip(), password)
 
 
 # --- Entrar a la cuenta de un cliente ---------------------------------------
@@ -484,14 +486,13 @@ def resetear_password(
         return RedirectResponse(url="/admin/usuarios?error=Esa cuenta no existe.", status_code=303)
 
     password = usuarios.generar_password()
-    usuarios.cambiar_password(usuario_id, password)
-    if objetivo["rol"] == security.ROL_ADMIN:
-        # El .env deja de reflejar la contraseña real de esa cuenta.
-        usuarios.marcar_password_fuera_del_entorno()
-    return RedirectResponse(
-        url=(
-            f"/admin/usuarios?nueva_cuenta={objetivo['usuario']}&nueva_password={password}"
-            "&aviso=Contraseña nueva generada y sesiones cerradas. Cópiala ahora."
-        ),
-        status_code=303,
-    )
+    try:
+        usuarios.cambiar_password(usuario_id, password, provisional=True, desde_panel=True)
+    except usuarios.CredencialDesactualizada:
+        return RedirectResponse(url="/admin/usuarios?error=Esa cuenta ya no existe.", status_code=303)
+    log.info("password_provisional_emitida cuenta_id=%s administrador_id=%s", usuario_id, usuario["id"])
+    if usuario_id == usuario["id"]:
+        respuesta = _mostrar_password_provisional(request, usuario, objetivo["usuario"], password, volver="/login")
+        respuesta.delete_cookie(settings.SESSION_COOKIE_NAME)
+        return respuesta
+    return _mostrar_password_provisional(request, usuario, objetivo["usuario"], password)

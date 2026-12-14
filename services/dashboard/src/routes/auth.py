@@ -1,5 +1,9 @@
 """Ingreso, salida y cambio de contraseña."""
 
+import logging
+from urllib.parse import quote
+
+from psycopg2 import Error as ErrorPostgres
 from fastapi import APIRouter, Depends, Form, Request
 from fastapi.responses import RedirectResponse
 
@@ -9,6 +13,7 @@ from src.core.plantillas import render
 from src.services import recuperacion, usuarios
 
 router = APIRouter()
+log = logging.getLogger("uvicorn.error.autenticacion")
 
 
 def _inicio_del_rol(rol: str) -> str:
@@ -70,6 +75,7 @@ def login(
     # podría dejar fuera al administrador fallando adrede ocho veces.
     clave = request.client.host if request.client else "desconocido"
     if security.demasiados_intentos(clave):
+        log.info("login_bloqueado limite_segundos=%s", settings.LOGIN_VENTANA_SEGUNDOS)
         return render(
             request,
             "login.html",
@@ -81,6 +87,7 @@ def login(
     cuenta = usuarios.autenticar(usuario, password)
     if not cuenta:
         security.registrar_intento_fallido(clave)
+        log.info("login_rechazado motivo=credenciales")
         # Mensaje único: decir "ese usuario no existe" revelaría qué cuentas hay.
         return render(
             request, "login.html", None, siguiente=siguiente, error="Usuario o contraseña incorrectos."
@@ -91,10 +98,16 @@ def login(
         cuenta["id"],
         ip=clave,
         user_agent=request.headers.get("user-agent", ""),
+        hash_autenticado=cuenta["password_hash"],
     )
+    if not token:
+        log.info("login_rechazado motivo=cuenta_actualizada cuenta_id=%s", cuenta["id"])
+        return render(request, "login.html", None, siguiente=siguiente,
+                      error="Vuelve a ingresar con tu contraseña actual.")
+    log.info("login_correcto cuenta_id=%s", cuenta["id"])
     # Además de impedir redirecciones externas, no se conserva una página del
     # otro rol: el administrador nunca debe aterrizar en el panel del negocio.
-    destino = _destino_tras_login(cuenta["rol"], siguiente)
+    destino = "/password" if cuenta["debe_cambiar_password"] else _destino_tras_login(cuenta["rol"], siguiente)
     respuesta = RedirectResponse(url=destino, status_code=303)
     respuesta.set_cookie(
         settings.SESSION_COOKIE_NAME,
@@ -142,7 +155,7 @@ def recuperar_solicitar(request: Request, usuario: str = Form(...)):
 
     _, mensaje = recuperacion.solicitar(usuario, ip=clave)
     return RedirectResponse(
-        url=f"/recuperar?paso=confirmar&usuario={usuario}&aviso={mensaje}", status_code=303
+        url=f"/recuperar?paso=confirmar&usuario={quote(usuario, safe='')}&aviso={mensaje}", status_code=303
     )
 
 
@@ -154,11 +167,15 @@ def recuperar_confirmar(
     nueva: str = Form(...),
     repetir: str = Form(...),
 ):
-    destino = f"/recuperar?paso=confirmar&usuario={usuario}"
+    destino = f"/recuperar?paso=confirmar&usuario={quote(usuario, safe='')}"
     if nueva != repetir:
         return _redirigir(destino, error="Las contraseñas no coinciden.")
 
-    ok, mensaje = recuperacion.confirmar(usuario, codigo, nueva)
+    try:
+        ok, mensaje = recuperacion.confirmar(usuario, codigo, nueva)
+    except ErrorPostgres as error:
+        log.error("recuperacion_fallida error=%s", type(error).__name__)
+        return _redirigir(destino, error="No se pudo guardar. Inténtalo nuevamente.")
     if not ok:
         return _redirigir(destino, error=mensaje)
     return RedirectResponse(url=f"/login?aviso={mensaje}", status_code=303)
@@ -214,17 +231,25 @@ def cambiar_password(
 
     if nueva != repetir:
         return _redirigir("/password", error="Las contraseñas no coinciden.")
-    if len(nueva) < 10:
-        return _redirigir("/password", error="La contraseña debe tener al menos 10 caracteres.")
-    if not usuarios.autenticar(usuario["usuario"], actual):
+    try:
+        security.validar_password_nueva(nueva)
+    except ValueError as error:
+        return _redirigir("/password", error=str(error))
+    cuenta = usuarios.buscar_por_usuario(usuario["usuario"])
+    if (not cuenta or cuenta["id"] != usuario["id"] or not cuenta["activo"]
+            or not security.verificar_password(actual, cuenta["password_hash"])):
+        log.info("cambio_rechazado motivo=clave_actual cuenta_id=%s", usuario["id"])
         return _redirigir("/password", error="La contraseña actual no es correcta.")
+    if nueva == actual:
+        return _redirigir("/password", error="Elige una contraseña diferente.")
 
-    # Cambiar la clave cierra todas las sesiones, incluida esta: hay que reingresar.
-    usuarios.cambiar_password(usuario["id"], nueva)
-    if usuario["rol"] == security.ROL_ADMIN:
-        # A partir de aquí manda la base: el arranque ya no re-aplica el .env
-        # (hasta que cambies ADMIN_PASSWORD allí).
-        usuarios.marcar_password_fuera_del_entorno()
+    try:
+        usuarios.cambiar_password(usuario["id"], nueva, hash_actual=cuenta["password_hash"], desde_panel=True)
+    except usuarios.CredencialDesactualizada:
+        return _redirigir("/login", error="La cuenta cambió. Ingresa con tu contraseña actual.")
+    except ErrorPostgres as error:
+        log.error("cambio_fallido cuenta_id=%s error=%s", usuario["id"], type(error).__name__)
+        return _redirigir("/password", error="No se pudo guardar. Inténtalo nuevamente.")
     respuesta = RedirectResponse(url="/login?aviso=Contraseña actualizada, ingresa de nuevo.", status_code=303)
     respuesta.delete_cookie(settings.SESSION_COOKIE_NAME)
     return respuesta

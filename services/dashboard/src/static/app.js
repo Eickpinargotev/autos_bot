@@ -1859,3 +1859,47 @@ document.querySelectorAll("[data-pausa-indefinida]").forEach((indefinida) => {
   indefinida.addEventListener("change", sincronizar);
   sincronizar();
 });
+
+document.querySelectorAll("[data-formulario-password]").forEach((formulario) => {
+  const nueva = formulario.elements.nueva;
+  const repetir = formulario.elements.repetir;
+  const guardar = Array.from(formulario.elements).find(control => control.type === "submit");
+  if (!guardar) return;
+
+  function validar() {
+    const longitud = Array.from(nueva.value).length;
+    let error = "";
+    if (longitud > 128) error = "La contraseña admite hasta 128 caracteres.";
+    else if (longitud > 0 && longitud < 10) error = "La contraseña debe tener al menos 10 caracteres.";
+    nueva.setCustomValidity(error);
+    repetir.setCustomValidity(repetir.value && nueva.value !== repetir.value
+      ? "Las contraseñas no coinciden." : "");
+  }
+  nueva.addEventListener("input", validar);
+  repetir.addEventListener("input", validar);
+  formulario.addEventListener("submit", (evento) => {
+    validar();
+    if (!formulario.reportValidity() || guardar.disabled) {
+      evento.preventDefault();
+      return;
+    }
+    guardar.disabled = true;
+  });
+  window.addEventListener("pageshow", () => { guardar.disabled = false; });
+
+  formulario.querySelectorAll("[data-ver-password]").forEach((boton) => {
+    boton.hidden = false;
+    boton.addEventListener("click", () => {
+      const mostrar = boton.getAttribute("aria-pressed") === "false";
+      boton.setAttribute("aria-pressed", String(mostrar));
+      boton.getAttribute("aria-controls").split(" ").forEach((id) => {
+        document.getElementById(id).type = mostrar ? "text" : "password";
+      });
+    });
+  });
+});
+
+const credencialProvisional = document.querySelector("[data-credencial-provisional]");
+if (credencialProvisional) {
+  window.addEventListener("pagehide", () => { credencialProvisional.replaceChildren(); });
+}

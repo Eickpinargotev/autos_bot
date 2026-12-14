@@ -154,6 +154,24 @@ async function verificar(browser) {
   await click('#confirmar-envio [data-cierra]');
   assert.equal(await page.inputValue('#destinos'), '593000000001\n593000000001');
   console.log('OK revisión de envío');
+  await load('password', 390);
+  const campos = page.locator('main [data-formulario-password]');
+  await campos.locator('[name=actual]').fill('provisional-de-prueba');
+  const nueva = campos.locator('[name=nueva]');
+  const repetir = campos.locator('[name=repetir]');
+  await nueva.fill('á🔐'.repeat(65));
+  assert.match(await nueva.evaluate(campo=>campo.validationMessage), /128/);
+  const definitiva = 'á🔐'.repeat(64);
+  await nueva.fill(definitiva);
+  await repetir.fill('otra-clave-123');
+  assert.match(await repetir.evaluate(campo=>campo.validationMessage), /coinciden/);
+  await repetir.fill(definitiva);
+  await campos.locator('[aria-controls="nueva repetir"]').click();
+  assert.equal(await nueva.getAttribute('type'), 'text');
+  await campos.locator('[aria-controls="nueva repetir"]').click();
+  assert.equal(await nueva.getAttribute('type'), 'password');
+  assert(await campos.evaluate(formulario=>formulario.checkValidity()));
+  console.log('OK cambio de contraseña en móvil');
   assert.deepEqual(errors, []);
 }
 

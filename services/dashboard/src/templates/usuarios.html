@@ -15,14 +15,7 @@
     <button type="button" class="primario" data-abre="nueva-cuenta">Nueva cuenta</button>
   </div>
 </header>
-{% if nueva_password %}
-<div class="panel" style="border-color: var(--acento)">
-  <strong>Contraseña de «{{ nueva_cuenta }}»</strong>
 
-  <span class="credencial">{{ nueva_password }}</span>
-          <button type="button" class="mini" data-copiar="{{ nueva_password }}" aria-label="Copiar contraseña">Copiar</button>
-</div>
-{% endif %}
 
 {% if password_fuera_del_entorno %}
 <div class="mensaje aviso">

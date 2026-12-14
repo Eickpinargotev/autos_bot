@@ -113,14 +113,17 @@
     <p class="sub" style="margin-top:0">
       Se cerrarán todas tus sesiones.
     </p>
-    <form method="post" action="/password">
+    <form method="post" action="/password" data-formulario-password>
       <input type="hidden" name="csrf" value="{{ csrf }}">
+      <input name="usuario" autocomplete="username" value="{{ usuario.usuario }}" hidden readonly>
       <label for="mc-actual">Contraseña actual</label>
       <input id="mc-actual" name="actual" type="password" autocomplete="current-password" required style="width:100%">
-      <label for="mc-nueva">Contraseña nueva (mínimo 10 caracteres)</label>
+      <button type="button" class="mini" data-ver-password aria-controls="mc-actual" aria-pressed="false" hidden>Mostrar contraseña actual</button>
+      <label for="mc-nueva">Contraseña nueva (10 a 128 caracteres)</label>
       <input id="mc-nueva" name="nueva" type="password" autocomplete="new-password" minlength="10" required style="width:100%">
       <label for="mc-repetir">Repite la nueva</label>
       <input id="mc-repetir" name="repetir" type="password" autocomplete="new-password" minlength="10" required style="width:100%">
+      <button type="button" class="mini" data-ver-password aria-controls="mc-nueva mc-repetir" aria-pressed="false" hidden>Mostrar nueva contraseña</button>
       <div class="linea" style="justify-content:flex-end;margin-top:16px">
         <button class="mini" type="button" data-cierra>Cancelar</button>
         <button class="primario">Guardar</button>
@@ -203,6 +206,6 @@
   {% if error %}<div class="toast malo">{{ error }}<button class="cerrar" aria-label="Cerrar">×</button></div>{% endif %}
 </div>
 
-<script src="/static/app.js?v=41"></script>
+<script src="/static/app.js?v=42"></script>
 </body>
 </html>

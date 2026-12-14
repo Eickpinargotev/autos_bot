@@ -1,6 +1,7 @@
 """Cuentas del panel: alta, baja, autenticación e impersonación."""
 
 import hashlib
+import logging
 import secrets
 from typing import Any
 
@@ -13,6 +14,8 @@ from src.db import pool
 # Marca en `sistema_config` con la huella de la contraseña que venía del `.env`.
 # Sirve para distinguir "el dueño editó el .env" de "la contraseña cambió desde
 # el panel", que es lo que decide si el arranque debe re-aplicarla.
+log = logging.getLogger("uvicorn.error.autenticacion")
+
 _CLAVE_HUELLA = "admin_password_huella_env"
 _CLAVE_DESINCRONIZADO = "admin_password_fuera_del_env"
 
@@ -131,17 +134,49 @@ def renombrar(usuario_id: int, nuevo: str, *, proyecto_id: int) -> dict[str, Any
     return fila
 
 
-def cambiar_password(usuario_id: int, password: str) -> None:
-    """Cambia la clave y cierra TODAS sus sesiones.
+class CredencialDesactualizada(ValueError):
+    """La contraseña o el código cambió mientras se procesaba la solicitud."""
 
-    Si la clave se cambió porque se sospecha que estaba comprometida, dejar las
-    sesiones abiertas haría inútil el cambio.
-    """
-    pool.ejecutar(
-        "UPDATE dashboard_usuarios SET password_hash = %s, debe_cambiar_password = FALSE WHERE id = %s",
-        (security.hashear_password(password), usuario_id),
-    )
-    security.cerrar_sesiones_de(usuario_id)
+
+def cambiar_password(
+    usuario_id: int, password: str, *, provisional: bool = False,
+    hash_actual: str | None = None, codigo_id: int | None = None,
+    desde_panel: bool = False,
+) -> None:
+    """Guarda la credencial y revoca sesiones y códigos en una transacción."""
+    nuevo_hash = security.hashear_password(password)
+    with pool.conexion(autocommit=False) as conn, conn, conn.cursor() as cur:
+        cur.execute(
+            "SELECT rol, password_hash, activo FROM dashboard_usuarios WHERE id = %s FOR UPDATE",
+            (usuario_id,),
+        )
+        cuenta = cur.fetchone()
+        if not cuenta or (hash_actual is not None and (not cuenta[2] or cuenta[1] != hash_actual)):
+            raise CredencialDesactualizada()
+        if codigo_id is not None:
+            if cuenta[0] != security.ROL_ADMIN or not cuenta[2]:
+                raise CredencialDesactualizada()
+            cur.execute(
+                """UPDATE codigos_recuperacion SET usado_en = NOW()
+                   WHERE id = %s AND usuario_id = %s AND usado_en IS NULL
+                     AND expira_en > NOW() AND intentos < %s""",
+                (codigo_id, usuario_id, settings.RECUPERACION_MAX_INTENTOS),
+            )
+            if cur.rowcount != 1:
+                raise CredencialDesactualizada()
+        cur.execute(
+            "UPDATE dashboard_usuarios SET password_hash = %s, debe_cambiar_password = %s WHERE id = %s",
+            (nuevo_hash, provisional, usuario_id),
+        )
+        cur.execute("DELETE FROM dashboard_sesiones WHERE usuario_id = %s", (usuario_id,))
+        cur.execute(
+            "UPDATE codigos_recuperacion SET usado_en = NOW() WHERE usuario_id = %s AND usado_en IS NULL",
+            (usuario_id,),
+        )
+        if desde_panel and cuenta[0] == security.ROL_ADMIN:
+            cur.execute(_GUARDAR_CONFIG, (_CLAVE_DESINCRONIZADO, "1"))
+    log.info("credencial_actualizada cuenta_id=%s provisional=%s via_codigo=%s",
+             usuario_id, provisional, codigo_id is not None)
 
 
 def alternar_activo(usuario_id: int) -> dict[str, Any] | None:
@@ -155,14 +190,25 @@ def alternar_activo(usuario_id: int) -> dict[str, Any] | None:
 
 
 def autenticar(usuario: str, password: str) -> dict[str, Any] | None:
+    if len(password) > 128:
+        return None
     fila = buscar_por_usuario(usuario.strip())
     if not fila or not fila["activo"]:
         # Se verifica igual un hash falso para que la respuesta tarde lo mismo
         # exista o no el usuario: si no, el tiempo delata qué usuarios existen.
-        security.verificar_password(password, "$2b$12$" + "x" * 53)
+        security.verificar_cuenta_inexistente(password)
         return None
     if not security.verificar_password(password, fila["password_hash"]):
         return None
+    if fila["password_hash"].startswith("$2"):
+        nuevo_hash = security.hashear_password(password)
+        guardado = pool.ejecutar(
+            "UPDATE dashboard_usuarios SET password_hash = %s WHERE id = %s AND password_hash = %s AND activo",
+            (nuevo_hash, fila["id"], fila["password_hash"]),
+        )
+        if not guardado:
+            return None
+        fila["password_hash"] = nuevo_hash
     pool.ejecutar("UPDATE dashboard_usuarios SET ultimo_acceso = NOW() WHERE id = %s", (fila["id"],))
     return fila
 
@@ -174,14 +220,14 @@ def _config_leer(clave: str) -> str:
     return (fila or {}).get("valor") or ""
 
 
+_GUARDAR_CONFIG = """
+    INSERT INTO sistema_config (clave, valor, actualizado_en) VALUES (%s, %s, NOW())
+    ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor, actualizado_en = NOW()
+"""
+
+
 def _config_escribir(clave: str, valor: str) -> None:
-    pool.ejecutar(
-        """
-        INSERT INTO sistema_config (clave, valor, actualizado_en) VALUES (%s, %s, NOW())
-        ON CONFLICT (clave) DO UPDATE SET valor = EXCLUDED.valor, actualizado_en = NOW()
-        """,
-        (clave, valor),
-    )
+    pool.ejecutar(_GUARDAR_CONFIG, (clave, valor))
 
 
 def _huella(texto: str) -> str:
@@ -226,7 +272,7 @@ def sincronizar_admin() -> str:
             # Sin contraseña definida se genera una y se avisa: es preferible a
             # arrancar sin ninguna cuenta de administrador.
             password = generar_password()
-            crear(nombre, password, security.ROL_ADMIN, debe_cambiar=False)
+            crear(nombre, password, security.ROL_ADMIN, debe_cambiar=True)
             _config_escribir(_CLAVE_HUELLA, "")
             marcar_password_fuera_del_entorno()
             return (
