@@ -106,14 +106,44 @@
       .then(function () { delete nodo.dataset.enVuelo; });
   }
 
-  /* El chat es el único que NO se repinta: se le añade lo que llegó.
+  // El ID detecta filas nuevas, incluso si WhatsApp las entregó tarde.
+  // La hora de envío decide su posición y el ID desempata horas idénticas.
+  function ordenarMensajesChat(chat) {
+    var ids = new Set();
+    var mensajes = Array.from(chat.querySelectorAll("[data-id][data-instante]"))
+      .filter(function (mensaje) {
+        if (ids.has(mensaje.dataset.id)) {
+          mensaje.remove();
+          return false;
+        }
+        ids.add(mensaje.dataset.id);
+        return true;
+      })
+      .sort(function (a, b) {
+        return Number(a.dataset.instante) - Number(b.dataset.instante) ||
+          Number(a.dataset.id) - Number(b.dataset.id);
+      });
 
-     Repintar el hilo entero perdería tres cosas a la vez — dónde ibas leyendo,
-     los mensajes anteriores que habías cargado a mano y el sitio del scroll. Se
-     pide solo lo posterior a `data-ultimo-id` y se pega al final.
+    chat.querySelectorAll(".separador-dia, .vacio").forEach(function (nodo) {
+      nodo.remove();
+    });
+    var dia = "";
+    var fragmento = document.createDocumentFragment();
+    mensajes.forEach(function (mensaje) {
+      if (dia !== mensaje.dataset.dia) {
+        dia = mensaje.dataset.dia;
+        var separador = document.createElement("div");
+        separador.className = "separador-dia";
+        var fecha = document.createElement("span");
+        fecha.textContent = mensaje.dataset.diaLargo;
+        separador.appendChild(fecha);
+        fragmento.appendChild(separador);
+      }
+      fragmento.appendChild(mensaje);
+    });
+    chat.appendChild(fragmento);
+  }
 
-     Bajar el scroll solo si YA estabas abajo: si subiste a leer algo, un
-     mensaje nuevo no puede arrastrarte al final. */
   function estirarChat(chat) {
     if (chat.dataset.enVuelo === "1") {
       // Puede entrar otro aviso mientras todavía se está leyendo el anterior
@@ -127,8 +157,7 @@
     chat.dataset.enVuelo = "1";
 
     var url = chat.getAttribute("data-cola") +
-              "&desde=" + encodeURIComponent(chat.dataset.ultimoId || "0") +
-              "&dia=" + encodeURIComponent(chat.dataset.dia || "");
+              "&desde=" + encodeURIComponent(chat.dataset.ultimoId || "0");
 
     fetch(url, { headers: { "X-Fragmento": "1" } })
       .then(function (r) { return r.ok ? r.text() : null; })
@@ -138,24 +167,28 @@
         var desplazador = chat.closest("[data-mensajes-scroll]") || chat;
         var abajo = desplazador.scrollHeight - desplazador.scrollTop - desplazador.clientHeight < 80;
         var antes = chat.querySelectorAll("[data-id]").length;
-        chat.insertAdjacentHTML("beforeend", html);
-
-        // El id y el día se releen del DOM recién insertado: es la única
-        // fuente que no se puede desincronizar de lo que hay en pantalla.
-        var ultimas = chat.querySelectorAll("[data-id]");
-        if (ultimas.length) {
-          var ultima = ultimas[ultimas.length - 1];
-          chat.dataset.ultimoId = ultima.getAttribute("data-id");
-          chat.dataset.dia = ultima.getAttribute("data-dia") || chat.dataset.dia;
-        }
+        var ancla = Array.from(chat.querySelectorAll("[data-id]")).find(function (mensaje) {
+          return mensaje.getBoundingClientRect().bottom > desplazador.getBoundingClientRect().top;
+        });
+        var posicionAncla = ancla ? ancla.getBoundingClientRect().top : 0;
+        var fragmento = document.createElement("template");
+        fragmento.innerHTML = html;
+        var ultimoId = Number(chat.dataset.ultimoId || 0);
+        fragmento.content.querySelectorAll("[data-id]").forEach(function (mensaje) {
+          ultimoId = Math.max(ultimoId, Number(mensaje.dataset.id));
+        });
+        chat.appendChild(fragmento.content);
+        ordenarMensajesChat(chat);
+        chat.dataset.ultimoId = String(ultimoId);
 
         if (abajo || chat.dataset.forzarAbajo === "1") {
           desplazador.scrollTop = desplazador.scrollHeight;
           delete chat.dataset.forzarAbajo;
           ocultarAvisoNuevos(desplazador);
         } else {
-          var nuevos = Math.max(1, chat.querySelectorAll("[data-id]").length - antes);
-          mostrarAvisoNuevos(desplazador, nuevos);
+          if (ancla) desplazador.scrollTop += ancla.getBoundingClientRect().top - posicionAncla;
+          var nuevos = chat.querySelectorAll("[data-id]").length - antes;
+          if (nuevos > 0) mostrarAvisoNuevos(desplazador, nuevos);
         }
       })
       .catch(function () { /* lo reintenta el flujo o el respaldo */ })
@@ -1258,6 +1291,7 @@
         });
         chat.insertBefore(fragmento, chat.firstChild);
         if (siguienteBoton) chat.insertBefore(siguienteBoton, chat.firstChild);
+        ordenarMensajesChat(chat);
         if (desplazador) desplazador.scrollTop += desplazador.scrollHeight - alturaAnterior;
       })
       .catch(function () { boton.textContent = "No se pudo cargar. Reintentar"; })

@@ -491,7 +491,6 @@ def conversacion(
             usuario,
             proyecto=proyecto,
             mensajes=pagina["mensajes"],
-            dia_previo=request.query_params.get("dia", ""),
             parcial=True,
         )
 

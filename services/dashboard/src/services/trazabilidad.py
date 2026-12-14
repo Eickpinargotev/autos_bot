@@ -141,74 +141,72 @@ def mensajes_de(
     desde_id: int | None = None,
     incluir_internos: bool = False,
 ) -> dict[str, Any]:
-    """Una tanda de mensajes, del más antiguo al más reciente.
-
-    Se lee en dos direcciones y cada una tiene su motivo:
-
-    * **Hacia atrás** (`antes_de`), que es como se lee un chat: se carga la
-      tanda más reciente y se va pidiendo historial. El cursor es por `id` y no
-      un OFFSET porque con OFFSET habría que contar y descartar todas las filas
-      nuevas en cada tanda, y el sitio se descolocaría si llega un mensaje
-      mientras el administrador va leyendo.
-    * **Hacia adelante** (`desde_id`), para el chat en vivo: solo lo que entró
-      después del último mensaje que ya está pintado. Sin esto, enterarse de un
-      mensaje nuevo obligaba a volver a pedir el hilo entero y repintarlo, con
-      lo que se perdía el sitio en el que ibas leyendo.
-
-    `incluir_internos` decide si vienen también los eventos de herramientas
-    (`direction = 'internal'`), que son diagnóstico y no conversación.
-
-    Devuelve `{mensajes, hay_mas, cursor}`: `cursor` es el id desde el que pedir
-    la siguiente tanda hacia atrás. Leyendo hacia adelante `hay_mas` es siempre
-    falso — no hay «anteriores» que cargar detrás de lo que acaba de llegar.
-    """
+    """Pagina por hora de envío y usa el ID para detectar nuevas filas."""
     limite = max(1, min(int(limite), 500))
-    columnas = (
-        "*" if incluir_internos else
-        "id, client_id, canal, direction, author, sender_name, message_type, "
-        "text, event_type, tool_name, status, error, duration_ms, created_at, quoted_text"
+    filtro_visible = "" if incluir_internos else (
+        "AND (m.direction <> 'internal' OR m.event_type = 'report_created')"
     )
-    condiciones = ["proyecto_id = %s", "client_id = %s", "canal = %s"]
+    # La auditoría del webhook se registra antes del mensaje. Para el
+    # historial ya unificado, el evento de auditoría conserva su LID original.
+    columnas = "*" if incluir_internos else (
+        "id, client_id, canal, direction, author, sender_name, message_type, "
+        "text, event_type, tool_name, status, error, duration_ms, created_at, quoted_text, "
+        "hora_mensaje, ultimo_id"
+    )
+    filtros = ""
+    filtro_nuevos = ""
     params: list[Any] = [int(proyecto_id), client_id, canal]
+    if desde_id is not None:
+        filtro_nuevos = "AND m.id > %s"
+        orden = "id ASC"
+        params.extend((int(desde_id), limite))
+    else:
+        if antes_de is not None:
+            filtros = """
+                WHERE (hora_mensaje, id) < (
+                    SELECT hora_mensaje, id FROM cronologia WHERE id = %s
+                )
+            """
+            params.append(int(antes_de))
+        orden = "hora_mensaje DESC, id DESC"
+        params.append(limite + 1)
 
-    if not incluir_internos:
-        condiciones.append("(direction <> 'internal' OR event_type = 'report_created')")
-    if desde_id:
-        condiciones.append("id > %s")
-        params.append(int(desde_id))
-    elif antes_de:
-        condiciones.append("id < %s")
-        params.append(int(antes_de))
-
-    if desde_id:
-        # Lo nuevo se pide en orden natural y ya viene colocado: son pocos
-        # mensajes (los de los últimos segundos) y se añaden al final tal cual.
-        params.append(limite)
-        filas = pool.consultar(
-            f"""
-            SELECT {columnas}
-            FROM conversation_messages
-            WHERE {' AND '.join(condiciones)}
-            ORDER BY id ASC
-            LIMIT %s
-            """,
-            tuple(params),
-        )
-        return {"mensajes": filas, "hay_mas": False, "cursor": filas[-1]["id"] if filas else None}
-
-    # Se pide una fila de más solo para saber si queda historial detrás, sin
-    # tener que contar la conversación entera.
-    params.append(limite + 1)
     filas = pool.consultar(
         f"""
+        WITH cronologia AS (
+            SELECT m.*,
+                   COALESCE((envio.metadata->>'provider_sent_at')::timestamptz,
+                            m.created_at) AS hora_mensaje,
+                   max(m.id) OVER () AS ultimo_id
+            FROM conversation_messages m
+            LEFT JOIN whatsapp_historial_reubicado r ON r.mensaje_id = m.id
+            LEFT JOIN LATERAL (
+                SELECT a.metadata
+                FROM conversation_audit a
+                WHERE m.canal = 'whatsapp' AND m.direction IN ('inbound', 'outbound')
+                  AND m.correlation_id <> ''
+                  AND a.proyecto_id = m.proyecto_id AND a.canal = m.canal
+                  AND a.client_id IN (m.client_id, COALESCE(r.lid, m.client_id))
+                  AND a.dedup_key = 'message:' || m.correlation_id
+                  AND a.event_type IN ('message_received', 'human_message')
+                  AND a.metadata->>'provider_sent_at' IS NOT NULL
+                ORDER BY a.id
+                LIMIT 1
+            ) envio ON true
+            WHERE m.proyecto_id = %s AND m.client_id = %s AND m.canal = %s
+              {filtro_visible} {filtro_nuevos}
+        )
         SELECT {columnas}
-        FROM conversation_messages
-        WHERE {' AND '.join(condiciones)}
-        ORDER BY id DESC
+        FROM cronologia
+        {filtros}
+        ORDER BY {orden}
         LIMIT %s
         """,
         tuple(params),
     )
+
+    if desde_id is not None:
+        return {"mensajes": filas, "hay_mas": False, "cursor": filas[-1]["id"] if filas else None}
 
     hay_mas = len(filas) > limite
     filas = filas[:limite]

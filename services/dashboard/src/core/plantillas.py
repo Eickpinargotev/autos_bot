@@ -119,9 +119,9 @@ def _fecha(contexto: Any, valor: Any) -> str:
 
 
 @pass_context
-def _hora(contexto: Any, valor: Any) -> str:
+def _hora(contexto: Any, valor: Any, segundos: bool = False) -> str:
     if isinstance(valor, datetime):
-        return _local(valor, _zona_de_contexto(contexto)).strftime("%H:%M")
+        return _local(valor, _zona_de_contexto(contexto)).strftime("%H:%M:%S" if segundos else "%H:%M")
     return str(valor or "")
 
 

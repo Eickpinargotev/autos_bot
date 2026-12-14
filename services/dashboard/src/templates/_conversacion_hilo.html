@@ -67,8 +67,7 @@
     <div class="chat"
          {% if en_el_final %}
          data-cola="/conversaciones/{{ canal }}/{{ client_id }}?fragmento=1"
-         data-ultimo-id="{{ mensajes[-1].id if mensajes else 0 }}"
-         data-dia="{{ (mensajes[-1].created_at | dia_clave) if mensajes else '' }}"
+         data-ultimo-id="{{ mensajes[-1].ultimo_id if mensajes else 0 }}"
          {% endif %}>
       {% if hay_mas %}
       <button type="button" class="boton mini mas-antiguos"
