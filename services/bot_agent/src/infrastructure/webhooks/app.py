@@ -1,5 +1,8 @@
 from src.infrastructure.repositories import conversation_audit_repository as audit
 import hmac
+import json
+
+from psycopg2.errors import UndefinedFunction, UndefinedTable
 from typing import Any
 
 from fastapi import FastAPI, Header, HTTPException, Query
@@ -14,6 +17,7 @@ from src.infrastructure.channels import inbound_registry, outbound_registry, was
 from src.infrastructure.channels.senders import ChannelSenderRegistry
 from src.infrastructure.channels.outbound_coordinator import PrioridadSalida
 from src.infrastructure.repositories import clientes_whatsapp_repo
+from src.infrastructure.repositories.postgres_conn import consultar_uno
 from src.infrastructure.repositories.conversation_log_repository import ConversationLogRepository
 from src.infrastructure.logging.trace_sanitizer import MAX_PROVIDER_BYTES, sanitize
 
@@ -129,6 +133,18 @@ def _trazar_webhook(user_id: str, payload: dict[str, Any], status: str) -> None:
     )
 
 
+def _resolver_identidad(cliente_id: int, payload: dict[str, Any], user_id: str) -> str:
+    try:
+        fila = consultar_uno(
+            "SELECT whatsapp_resolver_identidad(%s, %s::jsonb, %s) AS telefono",
+            (cliente_id, json.dumps(payload), user_id),
+        )
+    except (UndefinedFunction, UndefinedTable):
+        # Durante un despliegue escalonado el dashboard puede migrar después.
+        return user_id
+    return str(fila["telefono"]) if fila and fila["telefono"] else user_id
+
+
 def _procesar_evento(
     payload: dict[str, Any],
     cliente_id: int | None = None,
@@ -188,6 +204,9 @@ def _procesar_evento(
     if mensaje is None:
         # Recibos de lectura, estados de sesión, mensajes de grupo: nada que hacer.
         return {"status": "ignored"}
+
+    if cliente_id:
+        mensaje.user_id = _resolver_identidad(cliente_id, payload, mensaje.user_id)
 
     if mensaje.from_me:
         # En un mensaje saliente `remoteJid` identifica al DESTINATARIO, pero
