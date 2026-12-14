@@ -107,7 +107,7 @@
   }
 
   // El ID detecta filas nuevas, incluso si WhatsApp las entregó tarde.
-  // La hora de envío decide su posición y el ID desempata horas idénticas.
+  // Usa el mismo orden que el servidor, incluidas las referencias entre mensajes.
   function ordenarMensajesChat(chat) {
     var ids = new Set();
     var mensajes = Array.from(chat.querySelectorAll("[data-id][data-instante]"))
@@ -121,6 +121,8 @@
       })
       .sort(function (a, b) {
         return Number(a.dataset.instante) - Number(b.dataset.instante) ||
+          Number(a.dataset.orden) - Number(b.dataset.orden) ||
+          Number(b.dataset.profundidad) - Number(a.dataset.profundidad) ||
           Number(a.dataset.id) - Number(b.dataset.id);
       });
 
@@ -160,26 +162,37 @@
               "&desde=" + encodeURIComponent(chat.dataset.ultimoId || "0");
 
     fetch(url, { headers: { "X-Fragmento": "1" } })
-      .then(function (r) { return r.ok ? r.text() : null; })
-      .then(function (html) {
-        if (!html || !html.trim()) return;
-
+      .then(async function (r) {
+        if (!r.ok) return;
+        var html = await r.text();
+        var cursor = Number(r.headers.get("X-Chat-Cursor") || "0");
         var desplazador = chat.closest("[data-mensajes-scroll]") || chat;
         var abajo = desplazador.scrollHeight - desplazador.scrollTop - desplazador.clientHeight < 80;
-        var antes = chat.querySelectorAll("[data-id]").length;
-        var ancla = Array.from(chat.querySelectorAll("[data-id]")).find(function (mensaje) {
+        var presentes = new Map(Array.from(chat.querySelectorAll("[data-id]"),
+          function (nodo) { return [nodo.dataset.id, nodo]; }));
+        var antes = presentes.size;
+        var ancla = Array.from(presentes.values()).find(function (mensaje) {
           return mensaje.getBoundingClientRect().bottom > desplazador.getBoundingClientRect().top;
         });
         var posicionAncla = ancla ? ancla.getBoundingClientRect().top : 0;
         var fragmento = document.createElement("template");
         fragmento.innerHTML = html;
         var ultimoId = Number(chat.dataset.ultimoId || 0);
+        var cargadoCompleto = !chat.querySelector("[data-mensajes-anteriores]");
         fragmento.content.querySelectorAll("[data-id]").forEach(function (mensaje) {
-          ultimoId = Math.max(ultimoId, Number(mensaje.dataset.id));
+          var anterior = presentes.get(mensaje.dataset.id);
+          if (anterior) {
+            anterior.replaceWith(mensaje);
+            if (ancla === anterior) ancla = mensaje;
+          } else if (Number(mensaje.dataset.id) <= ultimoId && !cargadoCompleto) {
+            mensaje.remove();
+          }
         });
-        chat.appendChild(fragmento.content);
-        ordenarMensajesChat(chat);
-        chat.dataset.ultimoId = String(ultimoId);
+        if (fragmento.content.querySelector("[data-id]") || html.trim()) {
+          chat.appendChild(fragmento.content);
+          ordenarMensajesChat(chat);
+        }
+        chat.dataset.ultimoId = String(Math.max(ultimoId, cursor));
 
         if (abajo || chat.dataset.forzarAbajo === "1") {
           desplazador.scrollTop = desplazador.scrollHeight;

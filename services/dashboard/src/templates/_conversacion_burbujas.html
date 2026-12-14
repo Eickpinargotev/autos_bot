@@ -17,13 +17,13 @@
   {% endif %}
 
   {% if m.event_type == 'group_join' %}
-  <div class="nota-sistema" data-id="{{ m.id }}" data-dia="{{ instante | dia_clave }}" data-dia-largo="{{ instante | dia_largo }}" data-instante="{{ instante.timestamp() }}">Se unió al grupo · {{ instante | hora(true) }}</div>
+  <div class="nota-sistema" data-id="{{ m.id }}" data-dia="{{ instante | dia_clave }}" data-dia-largo="{{ instante | dia_largo }}" data-instante="{{ instante.timestamp() }}" data-orden="{{ m.orden_empate }}" data-profundidad="{{ m.profundidad }}">Se unió al grupo · {{ instante | hora(true) }}</div>
 
   {% elif m.event_type == 'group_leave' %}
-  <div class="nota-sistema" data-id="{{ m.id }}" data-dia="{{ instante | dia_clave }}" data-dia-largo="{{ instante | dia_largo }}" data-instante="{{ instante.timestamp() }}">Salió o fue retirado del grupo · {{ instante | hora(true) }}</div>
+  <div class="nota-sistema" data-id="{{ m.id }}" data-dia="{{ instante | dia_clave }}" data-dia-largo="{{ instante | dia_largo }}" data-instante="{{ instante.timestamp() }}" data-orden="{{ m.orden_empate }}" data-profundidad="{{ m.profundidad }}">Salió o fue retirado del grupo · {{ instante | hora(true) }}</div>
 
   {% elif m.event_type == 'report_created' %}
-  <div class="nota-sistema reporte-creado" data-id="{{ m.id }}" data-dia="{{ instante | dia_clave }}" data-dia-largo="{{ instante | dia_largo }}" data-instante="{{ instante.timestamp() }}">
+  <div class="nota-sistema reporte-creado" data-id="{{ m.id }}" data-dia="{{ instante | dia_clave }}" data-dia-largo="{{ instante | dia_largo }}" data-instante="{{ instante.timestamp() }}" data-orden="{{ m.orden_empate }}" data-profundidad="{{ m.profundidad }}">
     Se generó un reporte{% if m.text %} · {{ m.text }}{% endif %}
     · <a href="/reportes">Ver reportes</a> · {{ instante | hora(true) }}
   </div>
@@ -31,10 +31,10 @@
   {# Un sticker no se responde, pero sí se ve: quien lee el chat necesita
      saber que llegó algo y que el bot lo dejó pasar a propósito. #}
   {% elif m.event_type == 'sticker_ignorado' %}
-  <div class="nota-sistema" data-id="{{ m.id }}" data-dia="{{ instante | dia_clave }}" data-dia-largo="{{ instante | dia_largo }}" data-instante="{{ instante.timestamp() }}">[Sticker] · el bot no responde a stickers · {{ instante | hora(true) }}</div>
+  <div class="nota-sistema" data-id="{{ m.id }}" data-dia="{{ instante | dia_clave }}" data-dia-largo="{{ instante | dia_largo }}" data-instante="{{ instante.timestamp() }}" data-orden="{{ m.orden_empate }}" data-profundidad="{{ m.profundidad }}">[Sticker] · el bot no responde a stickers · {{ instante | hora(true) }}</div>
 
   {% elif m.direction == 'internal' %}
-  <div class="burbuja internal" data-id="{{ m.id }}" data-dia="{{ instante | dia_clave }}" data-dia-largo="{{ instante | dia_largo }}" data-instante="{{ instante.timestamp() }}">
+  <div class="burbuja internal" data-id="{{ m.id }}" data-dia="{{ instante | dia_clave }}" data-dia-largo="{{ instante | dia_largo }}" data-instante="{{ instante.timestamp() }}" data-orden="{{ m.orden_empate }}" data-profundidad="{{ m.profundidad }}">
     <div class="meta">{{ instante | hora(true) }} · {{ m.tool_name }} · {{ m.status }}
       {%- if m.duration_ms %} · {{ m.duration_ms }} ms{% endif %}</div>
     <div class="texto">{{- m.text -}}</div>
@@ -49,10 +49,10 @@ salida: {{ m.salida }}</pre>
   </div>
 
   {% else %}
-  <div class="burbuja {{ m.direction }} de-{{ m.author }}" data-id="{{ m.id }}" data-dia="{{ instante | dia_clave }}" data-dia-largo="{{ instante | dia_largo }}" data-instante="{{ instante.timestamp() }}">
+  <div class="burbuja {{ m.direction }} de-{{ m.author }}" data-id="{{ m.id }}" data-dia="{{ instante | dia_clave }}" data-dia-largo="{{ instante | dia_largo }}" data-instante="{{ instante.timestamp() }}" data-orden="{{ m.orden_empate }}" data-profundidad="{{ m.profundidad }}">
     <div class="meta">
       <span class="autor">{{ quien(m) }}</span> · {{ instante | hora(true) }}
-      {%- if m.message_type not in ('text', 'tool_event') %} · {{ m.message_type }}{% endif %}
+      {%- if m.message_type not in ('text', 'tool_event', 'other') %} · {{ m.message_type }}{% endif %}
     </div>
     {# El cliente mandó una nota de voz: lo que se guarda es la
        transcripción, nunca el audio. La etiqueta avisa de dónde salió ese
@@ -66,19 +66,33 @@ salida: {{ m.salida }}</pre>
     {% elif m.event_type == 'media_avisada' %}
     <div class="etiqueta-origen">📎 {{ m.message_type | capitalize }} · el bot no puede abrirlo, se envió el aviso</div>
     {% endif %}
+    {% if m.eliminado %}
+    <div class="etiqueta-origen">Este mensaje fue eliminado</div>
+    {% else %}
     {% if m.quoted_text %}
     <div class="mensaje-citado">
       <span>Mensaje citado</span>
       <div>{{- m.quoted_text -}}</div>
     </div>
     {% endif %}
-    {% if m.text %}
+    {% if m.texto_editado is not none and m.editado %}
+    <div class="texto">{{- m.texto_editado -}}</div>
+    {% elif m.text %}
     <div class="texto">{{- m.text -}}</div>
+    {% elif m.message_type == 'other' %}
+    <div class="etiqueta-origen">Contenido no disponible</div>
     {% elif m.event_type == 'intervencion_humana' %}
     {# Antes de guardar el tipo de multimedia, los audios e imágenes enviados
        por el dueño quedaron como texto vacío. No inventamos qué eran: solo
        evitamos que el historial muestre una burbuja sin explicación. #}
     <div class="texto">[Contenido no registrado]</div>
+    {% endif %}
+    {% if m.editado %}
+    <div class="etiqueta-origen">Editado{% if m.texto_editado is none %} · Versión anterior{% endif %}</div>
+    {% endif %}
+    {% if m.emojis %}
+    <div class="etiqueta-origen" aria-label="Reacciones">{{ m.emojis | join(' ') }}</div>
+    {% endif %}
     {% endif %}
   </div>
   {% endif %}

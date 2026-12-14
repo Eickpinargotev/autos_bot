@@ -394,6 +394,48 @@ def salidas_de_grupo(evento: dict[str, Any]) -> list[str]:
     return _participantes_de_grupo(evento, ("remove", "leave", "left"))
 
 
+def eventos_de_mensaje(evento: dict[str, Any]) -> list[dict[str, Any]] | None:
+    """Normaliza cambios de mensajes para archivarlos fuera del flujo del bot."""
+    datos = evento.get("data") or {}
+    nombre = nombre_evento(evento)
+    if nombre == "messages.reaction":
+        mensajes = [
+            {"key": fila.get("key"), "message": {"reactionMessage": fila["reaction"]}}
+            for fila in (datos if isinstance(datos, list) else [datos])
+            if isinstance(fila, dict) and isinstance(fila.get("reaction"), dict)
+        ]
+    elif nombre == "messages.delete":
+        claves = (datos.get("keys") or []) if isinstance(datos, dict) else []
+        mensajes = [
+            {"key": clave, "message": {"protocolMessage": {"type": 0, "key": clave}}}
+            for clave in claves if isinstance(clave, dict)
+        ]
+    elif nombre == "messages.update":
+        cambios = datos if isinstance(datos, list) else [datos]
+        mensajes = [
+            {"key": fila.get("key"), "message": fila["update"]["message"]}
+            for fila in cambios if isinstance(fila, dict)
+            and isinstance(fila.get("update"), dict)
+            and isinstance(fila["update"].get("message"), dict)
+            and "protocolMessage" in fila["update"]["message"]
+        ]
+    elif isinstance(datos, dict):
+        mensaje = datos.get("messages") or datos.get("message") or datos
+        mensajes = mensaje if isinstance(mensaje, list) else [mensaje]
+        mensajes = [
+            fila for fila in mensajes if isinstance(fila, dict)
+            and isinstance(fila.get("message"), dict)
+            and {"protocolMessage", "reactionMessage", "secretEncryptedMessage"}.intersection(fila["message"])
+            and not _TIPOS.keys() & fila["message"].keys()
+        ]
+        if not mensajes:
+            return None
+        return [{**evento, "data": {**datos, "messages": fila}} for fila in mensajes]
+    else:
+        return None
+    return [{**evento, "data": {"messages": fila}} for fila in mensajes]
+
+
 def mensaje_entrante(evento: dict[str, Any]) -> InboundMessage | None:
     """Traduce un evento de WasenderAPI a `InboundMessage`.
 

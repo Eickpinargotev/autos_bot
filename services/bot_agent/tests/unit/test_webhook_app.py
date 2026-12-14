@@ -85,6 +85,31 @@ class WasenderWebhookTests(unittest.TestCase):
             },
         }
 
+    def test_edicion_y_reaccion_se_archivan_sin_activar_el_bot(self):
+        original = self._evento()["data"]["messages"]
+        clave = original["key"]
+        for evento in [
+            {"event": "messages.upsert", "data": {"messages": {
+                "key": clave, "message": {"protocolMessage": {
+                    "type": 14, "key": clave, "editedMessage": {"conversation": "corregido"}
+                }}
+            }}},
+            {"event": "messages.reaction", "data": [{
+                "key": clave, "reaction": {"key": clave, "text": "👍"}
+            }]},
+            {"event": "messages.delete", "data": {"keys": [clave]}},
+        ]:
+            with self.subTest(evento=evento["event"]), patch.object(
+                webhook_app, "_trazar_webhook"
+            ) as trazar, patch.object(
+                webhook_app.MessageHandler, "handle_incoming_message"
+            ) as procesar, patch.object(webhook_app.inbound_registry, "reclamar") as reclamar:
+                self.assertEqual(webhook_app._procesar_evento(evento), {"status": "ok"})
+                trazar.assert_called_once()
+                self.assertEqual(trazar.call_args.args[2], "message_event")
+                procesar.assert_not_called()
+                reclamar.assert_not_called()
+
     def test_disabled_without_configured_secret(self):
         with patch("src.infrastructure.webhooks.app.settings.WASENDER_WEBHOOK_SECRET", ""):
             with self.assertRaises(HTTPException) as ctx:

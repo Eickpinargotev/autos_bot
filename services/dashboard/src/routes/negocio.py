@@ -485,7 +485,7 @@ def conversacion(
     )
 
     if desde.isdigit():
-        return render_fragmento(
+        respuesta = render_fragmento(
             request,
             "_conversacion_burbujas.html",
             usuario,
@@ -493,6 +493,8 @@ def conversacion(
             mensajes=pagina["mensajes"],
             parcial=True,
         )
+        respuesta.headers["X-Chat-Cursor"] = str(pagina["cursor"] or desde)
+        return respuesta
 
     resumen = trazabilidad.resumen_conversacion(proyecto["id"], client_id, canal)
     if not int(resumen.get("mensajes") or 0) and not int(resumen.get("eventos") or 0):

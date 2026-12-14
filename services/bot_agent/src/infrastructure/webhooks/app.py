@@ -160,6 +160,29 @@ def _procesar_evento(
     la respuesta se envía después, desde el worker, que solo recibe canal y
     número. De esa anotación sale luego la credencial de salida.
     """
+    datos = payload.get("data")
+    tanda = datos.get("messages") if isinstance(datos, dict) else None
+    if isinstance(tanda, list):
+        for item in tanda:
+            if isinstance(item, dict):
+                _procesar_evento({**payload, "data": {**datos, "messages": item}},
+                                 cliente_id, wasender_api_key)
+        return {"status": "ok"}
+
+    eventos = wasender.eventos_de_mensaje(payload)
+    if eventos is not None:
+        for evento in eventos:
+            mensaje = wasender.mensaje_entrante(evento)
+            if mensaje is None:
+                continue
+            destino = mensaje.user_id
+            if cliente_id:
+                destino = _resolver_identidad(cliente_id, evento, destino)
+            if wasender_api_key:
+                destino = wasender.numero_para_envio(destino, wasender_api_key)
+            _trazar_webhook(destino, evento, "message_event")
+        return {"status": "ok"}
+
     # 1. Alguien entró al grupo del curso. Cierra el flujo de publicidad: se
     #    cancelan los recordatorios pendientes y el chat queda bloqueado.
     ingresos = wasender.ingresos_a_grupo(payload)

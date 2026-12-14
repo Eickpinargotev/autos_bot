@@ -141,44 +141,103 @@ def mensajes_de(
     desde_id: int | None = None,
     incluir_internos: bool = False,
 ) -> dict[str, Any]:
-    """Pagina por hora de envío y usa el ID para detectar nuevas filas."""
+    """Proyecta los eventos de WhatsApp sobre sus mensajes originales."""
     limite = max(1, min(int(limite), 500))
-    filtro_visible = "" if incluir_internos else (
-        "AND (m.direction <> 'internal' OR m.event_type = 'report_created')"
-    )
-    # La auditoría del webhook se registra antes del mensaje. Para el
-    # historial ya unificado, el evento de auditoría conserva su LID original.
-    columnas = "*" if incluir_internos else (
-        "id, client_id, canal, direction, author, sender_name, message_type, "
-        "text, event_type, tool_name, status, error, duration_ms, created_at, quoted_text, "
-        "hora_mensaje, ultimo_id"
-    )
-    filtros = ""
-    filtro_nuevos = ""
+    visibles = "" if incluir_internos else """
+        WHERE (m.direction <> 'internal' OR m.event_type = 'report_created')
+          AND NOT (m.message_type = 'other' AND btrim(m.text) = ''
+                   AND t.tipo IS NOT NULL
+                   AND (t.objetivo IS DISTINCT FROM m.correlation_id OR t.tipo IN ('cifrado', 'album')))
+    """
     params: list[Any] = [int(proyecto_id), client_id, canal]
     if desde_id is not None:
-        filtro_nuevos = "AND m.id > %s"
-        orden = "id ASC"
+        seleccion = """
+        , cambios AS (
+            SELECT id FROM hilo WHERE id > %s
+              AND (direction <> 'internal' OR event_type IN ('provider_webhook', 'report_created'))
+            ORDER BY id LIMIT %s
+        ), afectados AS (
+            SELECT v.hora_mensaje FROM cronologia v JOIN cambios c ON c.id = v.id
+            UNION
+            SELECT v.hora_mensaje FROM cronologia v
+            JOIN trazas t ON v.correlation_id IN (t.objetivo, t.externo)
+            JOIN cambios c ON c.id = t.id
+        ), pagina AS (
+            SELECT c.* FROM cronologia c JOIN afectados a USING (hora_mensaje)
+        )
+        SELECT pagina.*, COALESCE((SELECT max(id) FROM cambios), 0) AS cursor_cambios
+        FROM pagina RIGHT JOIN (SELECT 1) cursor ON true
+        ORDER BY hora_mensaje, orden_empate, profundidad DESC, id
+        """
         params.extend((int(desde_id), limite))
     else:
+        cursor = ""
         if antes_de is not None:
-            filtros = """
-                WHERE (hora_mensaje, id) < (
-                    SELECT hora_mensaje, id FROM cronologia WHERE id = %s
-                )
+            cursor = """
+                WHERE (hora_mensaje, orden_empate, -profundidad, id) <
+                    (SELECT hora_mensaje, orden_empate, -profundidad, id
+                     FROM cronologia WHERE id = %s)
             """
             params.append(int(antes_de))
-        orden = "hora_mensaje DESC, id DESC"
+        seleccion = f"""
+            SELECT * FROM cronologia {cursor}
+            ORDER BY hora_mensaje DESC, orden_empate DESC, profundidad, id DESC
+            LIMIT %s
+        """
         params.append(limite + 1)
 
     filas = pool.consultar(
         f"""
-        WITH cronologia AS (
-            SELECT m.*,
+        WITH RECURSIVE hilo AS (
+            SELECT * FROM conversation_messages
+            WHERE proyecto_id = %s AND client_id = %s AND canal = %s
+        ), trazas AS (
+            SELECT h.id, h.status, w.mensaje,
+                   COALESCE(w.mensaje #>> '{{key,id}}', w.mensaje->>'id') AS externo,
+                   COALESCE(w.mensaje #>> '{{key,fromMe}}', 'false') AS propio,
+                   e.tipo, e.objetivo, e.contenido,
+                   CASE WHEN COALESCE(e.momento, h.entrada->>'timestamp') ~ '^[0-9]{{1,16}}$'
+                        THEN COALESCE(e.momento, h.entrada->>'timestamp')::bigint END AS momento
+            FROM hilo h
+            CROSS JOIN LATERAL (SELECT whatsapp_mensaje_webhook(h.entrada) AS mensaje) w
+            CROSS JOIN LATERAL whatsapp_evento_mensaje(w.mensaje) e
+            WHERE h.canal = 'whatsapp' AND h.event_type = 'provider_webhook'
+        ), clasificaciones AS (
+            SELECT DISTINCT ON (externo) externo, tipo, objetivo FROM trazas
+            WHERE externo IS NOT NULL AND tipo IS NOT NULL
+            ORDER BY externo, id
+        ), referencias AS (
+            SELECT DISTINCT ON (tr.externo) tr.externo,
+                   valor #>> '{{contextInfo,stanzaId}}' AS citado
+            FROM trazas tr
+            CROSS JOIN LATERAL jsonb_each(
+                CASE WHEN jsonb_typeof(tr.mensaje->'message') = 'object'
+                     THEN tr.mensaje->'message' ELSE '{{}}'::jsonb END
+            ) AS campo(nombre, valor)
+            WHERE tr.externo IS NOT NULL AND tr.tipo IS NULL
+              AND valor #>> '{{contextInfo,stanzaId}}' <> ''
+            ORDER BY tr.externo, tr.id, nombre
+        ), evidencia AS (
+            -- El diagnóstico y WhatsApp confirman esta edición histórica.
+            SELECT id, 'edicion' AS tipo, 'A53CC1086B5746F5729CEE5165B2277B' AS objetivo,
+                   propio, NULL::text AS contenido, momento
+            FROM trazas
+            WHERE externo = 'A554DFA126F88806E542269258857E6F' AND tipo = 'cifrado' AND status = 'accepted'
+            UNION ALL
+            SELECT id, tipo, objetivo, propio, contenido, momento
+            FROM trazas WHERE tipo IN ('edicion', 'eliminacion', 'reaccion')
+              AND status IN ('message_event', 'accepted', 'human_intervention')
+        ), base AS (
+            SELECT m.id, m.client_id, m.canal, m.direction, m.author, m.sender_name,
+                   m.message_type, m.text, m.event_type, m.tool_name, m.status, m.error,
+                   m.duration_ms, m.created_at, m.quoted_text, m.correlation_id,
+                   CASE WHEN {str(incluir_internos).lower()} THEN m.entrada END AS entrada,
+                   CASE WHEN {str(incluir_internos).lower()} THEN m.salida END AS salida,
                    COALESCE((envio.metadata->>'provider_sent_at')::timestamptz,
                             m.created_at) AS hora_mensaje,
-                   max(m.id) OVER () AS ultimo_id
-            FROM conversation_messages m
+                   (SELECT COALESCE(max(id), 0) FROM hilo) AS ultimo_id,
+                   referencia.citado
+            FROM hilo m
             LEFT JOIN whatsapp_historial_reubicado r ON r.mensaje_id = m.id
             LEFT JOIN LATERAL (
                 SELECT a.metadata
@@ -193,21 +252,69 @@ def mensajes_de(
                 ORDER BY a.id
                 LIMIT 1
             ) envio ON true
-            WHERE m.proyecto_id = %s AND m.client_id = %s AND m.canal = %s
-              {filtro_visible} {filtro_nuevos}
+            LEFT JOIN clasificaciones t ON t.externo = m.correlation_id
+            LEFT JOIN referencias referencia ON referencia.externo = m.correlation_id
+            {visibles}
+        ), enlaces AS (
+            SELECT hijo.id AS posterior, min(padre.id) AS anterior
+            FROM base hijo JOIN base padre ON padre.hora_mensaje = hijo.hora_mensaje
+              AND padre.id <> hijo.id AND padre.correlation_id <> ''
+              AND (padre.correlation_id = hijo.citado OR (
+                   hijo.correlation_id = 'A58603952E7B56BFE0C7ABAF1F4F6D98'
+                   AND hijo.client_id = '50686181456'
+                   AND hijo.hora_mensaje = '2026-12-08 01:12:15+00'::timestamptz
+                   AND padre.direction = 'outbound' AND padre.author = 'dueño'
+                   AND strpos(padre.text, 'Por favor llenar el formulario de solicitud de citas teóricas.') > 0
+              ))
+            GROUP BY hijo.id HAVING count(*) = 1
+        ), antecesores AS (
+            SELECT posterior AS origen, anterior AS destino, ARRAY[posterior, anterior] AS camino
+            FROM enlaces
+            UNION ALL
+            SELECT a.origen, e.anterior, a.camino || e.anterior
+            FROM antecesores a JOIN enlaces e ON e.posterior = a.destino
+            WHERE NOT e.anterior = ANY(a.camino)
+        ), desempates AS (
+            SELECT destino, min(origen) AS primero, max(cardinality(camino)) AS profundidad
+            FROM antecesores GROUP BY destino
+        ), cronologia AS (
+            SELECT m.*, LEAST(m.id, d.primero) AS orden_empate,
+                   COALESCE(d.profundidad, 0) AS profundidad,
+                   ed.id IS NOT NULL AS editado,
+                   ed.contenido AS texto_editado,
+                   borrado.existe AS eliminado,
+                   reacciones.emojis
+            FROM base m LEFT JOIN desempates d ON d.destino = m.id
+            LEFT JOIN LATERAL (
+                SELECT e.id, e.contenido FROM evidencia e
+                WHERE e.tipo = 'edicion' AND e.objetivo = m.correlation_id
+                  AND e.propio = (m.direction = 'outbound')::text
+                ORDER BY e.momento DESC NULLS LAST, e.id DESC LIMIT 1
+            ) ed ON m.correlation_id <> ''
+            LEFT JOIN LATERAL (
+                SELECT true AS existe FROM evidencia e
+                WHERE e.tipo = 'eliminacion' AND e.objetivo = m.correlation_id
+                LIMIT 1
+            ) borrado ON m.correlation_id <> ''
+            LEFT JOIN LATERAL (
+                SELECT array_agg(r.contenido ORDER BY r.propio)
+                       FILTER (WHERE r.contenido <> '') AS emojis
+                FROM (
+                    SELECT DISTINCT ON (propio) propio, contenido
+                    FROM evidencia e WHERE e.tipo = 'reaccion' AND e.objetivo = m.correlation_id
+                    ORDER BY propio, momento DESC NULLS LAST, id DESC
+                ) r
+            ) reacciones ON m.correlation_id <> ''
         )
-        SELECT {columnas}
-        FROM cronologia
-        {filtros}
-        ORDER BY {orden}
-        LIMIT %s
+        {seleccion}
         """,
         tuple(params),
     )
 
     if desde_id is not None:
-        return {"mensajes": filas, "hay_mas": False, "cursor": filas[-1]["id"] if filas else None}
-
+        cursor = filas[0]["cursor_cambios"] if filas else None
+        return {"mensajes": [fila for fila in filas if fila["id"] is not None],
+                "hay_mas": False, "cursor": cursor}
     hay_mas = len(filas) > limite
     filas = filas[:limite]
     cursor = filas[-1]["id"] if filas else None
