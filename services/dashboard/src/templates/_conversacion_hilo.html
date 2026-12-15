@@ -90,7 +90,8 @@
                 required placeholder="Escribe tu respuesta…"></textarea>
       <button type="submit" class="primario">Enviar</button>
     </div>
-    <small class="pausa-manual">Enviar pausa la IA durante 12 días</small>
+    {% set horas = proyecto.pausa_intervencion_horas | default(288) %}
+    <small class="pausa-manual">Enviar pausa la IA durante {{ horas }} {{ 'hora' if horas == 1 else 'horas' }}</small>
   </form>
   {% endif %}
 </div>

@@ -249,6 +249,36 @@ def test_configuracion_del_buffer_por_proyecto(sesion_admin):
     assert clientes_whatsapp.obtener(1)["buffer_segundos"] is None
 
 
+def test_configuracion_de_pausas_por_proyecto(sesion_admin):
+    segundo = clientes_whatsapp.crear("Otro negocio", "")
+    csrf = token_csrf(sesion_admin)
+
+    def guardar(proyecto_id, **campos):
+        return sesion_admin.post(
+            f"/admin/negocios/{proyecto_id}/config",
+            data={"csrf": csrf, "nombre": f"Proyecto {proyecto_id}", **campos},
+            follow_redirects=False,
+        )
+
+    def plazos(proyecto_id):
+        negocio = clientes_whatsapp.obtener(proyecto_id)
+        return negocio["pausa_intervencion_horas"], negocio["pausa_reporte_horas"]
+
+    assert plazos(1) == plazos(segundo["id"]) == (288, 288)
+    assert "?aviso=" in guardar(1, pausa_intervencion_horas="2", pausa_reporte_horas="48").headers["location"]
+    assert "?aviso=" in guardar(segundo["id"], pausa_intervencion_horas="24").headers["location"]
+    assert "?aviso=" in guardar(1).headers["location"]
+    for invalido in ("", "0", "-1", "1.5", "87601"):
+        respuesta = guardar(1, pausa_intervencion_horas="7", pausa_reporte_horas=invalido)
+        assert "?error=" in respuesta.headers["location"]
+    assert plazos(1) == (2, 48)
+    assert plazos(segundo["id"]) == (24, 288)
+    html = sesion_admin.get("/admin/negocios/1").text
+    assert html.count('name="buffer_segundos"') == 1
+    assert 'name="pausa_intervencion_horas"' in html
+    assert 'name="pausa_reporte_horas"' in html
+
+
 def test_el_proyecto_marca_un_reporte_revisado_desde_su_panel(sesion_cliente):
     reporte_id = _crear_reporte("por revisar")
 

@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 
 from src.services import conversation_audit
 from src.core import security
-from src.core.plantillas import render, render_fragmento
+from src.core.plantillas import fecha_del_proyecto, render, render_fragmento
 from src.services import (
     bloqueos as bloqueos_temporales,
     bloqueos_permanentes,
@@ -494,6 +494,15 @@ def conversacion(
             parcial=True,
         )
         respuesta.headers["X-Chat-Cursor"] = str(pagina["cursor"] or desde)
+        if canal == "whatsapp":
+            pausa = bloqueos_temporales.estado_de(proyecto["id"], canal, client_id)
+            texto_pausa = ""
+            if pausa:
+                hasta = fecha_del_proyecto(pausa["expires_at"], proyecto)
+                texto_pausa = f"IA pausada hasta {hasta}" if hasta else "IA pausada sin fecha"
+                if pausa["reason"]:
+                    texto_pausa += f" · {pausa['reason'][:55]}"
+            respuesta.headers["X-Chat-Pausa"] = quote(texto_pausa, safe="")
         return respuesta
 
     resumen = trazabilidad.resumen_conversacion(proyecto["id"], client_id, canal)

@@ -918,7 +918,10 @@ def create_flow_report_and_block(channel: str, user_id: str, report_reason: str)
         canal=channel,
     )
     with audit.scope(reason_code="scheduled_handoff"):
-        PostgresUserRepo().block_user(user_id, reason=report_reason, days=12, channel=channel)
+        PostgresUserRepo().block_user(
+            user_id, reason=report_reason, channel=channel,
+            hours=clientes_whatsapp_repo.horas_pausa_ia_del_proyecto(por_reporte=True),
+        )
     from src.application.runtime_context import clear_user_runtime_context
 
     clear_user_runtime_context(channel, user_id, cancel_scheduled=False, clear_reports=False)

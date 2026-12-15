@@ -222,9 +222,23 @@ def eliminar(cliente_id: int) -> int:
     return pool.ejecutar("DELETE FROM clientes_whatsapp WHERE id = %s", (int(cliente_id),))
 
 
+MAX_HORAS_PAUSA_IA = 87600
+
+
+def _horas_pausa(valor: str | None, motivo: str) -> int | None:
+    if valor is None:
+        return None
+    entrada = str(valor).strip()
+    if (not entrada.isascii() or not entrada.isdecimal() or len(entrada) > 5
+            or not 1 <= int(entrada) <= MAX_HORAS_PAUSA_IA):
+        raise ValueError(f"Ingresa de 1 a {MAX_HORAS_PAUSA_IA} horas enteras para la pausa {motivo}.")
+    return int(entrada)
+
+
 def actualizar_config(
     cliente_id: int, *, nombre: str = "", numero: str = "", zona_horaria: str = "",
     notas: str = "", buffer_segundos: str | None = None,
+    pausa_intervencion_horas: str | None = None, pausa_reporte_horas: str | None = None,
 ) -> dict[str, Any] | None:
     nombre = str(nombre or "").strip()
     if not nombre:
@@ -239,12 +253,16 @@ def actualizar_config(
             raise ValueError("Ingresa un tiempo de espera entero de 1 a 60 segundos.")
         espera = int(entrada)
 
+    intervencion = _horas_pausa(pausa_intervencion_horas, "por intervención humana")
+    reporte = _horas_pausa(pausa_reporte_horas, "por reporte")
     return _con_url(
         pool.consultar_uno(
             """
             UPDATE clientes_whatsapp
             SET nombre = %s, numero = %s, zona_horaria = %s, notas = %s,
-                buffer_segundos = CASE WHEN %s THEN %s ELSE buffer_segundos END
+                buffer_segundos = CASE WHEN %s THEN %s ELSE buffer_segundos END,
+                pausa_intervencion_horas = COALESCE(%s, pausa_intervencion_horas),
+                pausa_reporte_horas = COALESCE(%s, pausa_reporte_horas)
             WHERE id = %s
             RETURNING *
             """,
@@ -255,6 +273,8 @@ def actualizar_config(
                 str(notas or "").strip(),
                 buffer_segundos is not None,
                 espera,
+                intervencion,
+                reporte,
                 int(cliente_id),
             ),
         )

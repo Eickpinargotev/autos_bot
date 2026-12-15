@@ -473,14 +473,19 @@ class AgentHandoffTests(unittest.TestCase):
             messages=["Lamento la molestia. En un momento le escribe un agente especializado para resolver su caso."],
             report="Cliente molesto por un cobro; pide devolución.",
         )
-        with PipelineHarness(ConversationState(), supervisor=decision) as h:
+        with PipelineHarness(ConversationState(), supervisor=decision) as h, patch(
+            "src.application.agent_pipeline.clientes_whatsapp_repo.horas_pausa_ia_del_proyecto",
+            return_value=48,
+        ) as duracion:
             result = h.run(text="esto es una estafa, quiero mi dinero")
+
+        duracion.assert_called_once_with(por_reporte=True)
 
         self.assertEqual(result.replies, decision.messages)
         h.report_mock.assert_called_once()
         self.assertIn("Cliente molesto", h.report_mock.call_args.kwargs["problema"])
         h.block_repo.block_user.assert_called_once()
-        self.assertEqual(h.block_repo.block_user.call_args.kwargs.get("days"), 12)
+        self.assertEqual(h.block_repo.block_user.call_args.kwargs.get("hours"), 48)
 
     def test_handoff_without_message_uses_default(self):
         decision = AgentDecision(action="handoff", messages=[], report="Pago reportado por revisar")

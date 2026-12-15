@@ -82,12 +82,19 @@
                    aria-describedby="cfg-buffer-ayuda" style="width:100%">
             <p id="cfg-buffer-ayuda" class="sub" style="margin:6px 0 0">Vacío = tiempo general</p>
           </div>
-          <div style="margin-bottom:16px">
-            <label for="cfg-buffer">Espera para agrupar mensajes (segundos)</label>
-            <input id="cfg-buffer" type="number" name="buffer_segundos" min="1" max="60" step="1"
-                   value="{{ negocio.buffer_segundos | default('', true) }}"
-                   aria-describedby="cfg-buffer-ayuda" style="width:100%">
-            <p id="cfg-buffer-ayuda" class="sub" style="margin:6px 0 0">Déjalo vacío para usar el tiempo general.</p>
+          <div class="campos campos-pausas-ia">
+            <div style="margin-bottom:16px">
+              <label for="cfg-pausa-intervencion">Pausa de IA por intervención humana (horas)</label>
+              <input id="cfg-pausa-intervencion" type="number" name="pausa_intervencion_horas"
+                     min="1" max="87600" step="1" required
+                     value="{{ negocio.pausa_intervencion_horas }}" style="width:100%">
+            </div>
+            <div style="margin-bottom:16px">
+              <label for="cfg-pausa-reporte">Pausa de IA por reporte (horas)</label>
+              <input id="cfg-pausa-reporte" type="number" name="pausa_reporte_horas"
+                     min="1" max="87600" step="1" required
+                     value="{{ negocio.pausa_reporte_horas }}" style="width:100%">
+            </div>
           </div>
           <div style="margin-bottom:16px">
             <label for="cfg-notas">Notas internas</label>

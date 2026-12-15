@@ -113,8 +113,12 @@ _MESES = (
 
 @pass_context
 def _fecha(contexto: Any, valor: Any) -> str:
+    return fecha_del_proyecto(valor, contexto.get("proyecto"))
+
+
+def fecha_del_proyecto(valor: Any, proyecto: dict | None) -> str:
     if isinstance(valor, datetime):
-        return _local(valor, _zona_de_contexto(contexto)).strftime("%d/%m/%Y %H:%M")
+        return _local(valor, _zona_de_contexto({"proyecto": proyecto})).strftime("%d/%m/%Y %H:%M")
     return str(valor or "")
 
 

@@ -1,5 +1,6 @@
 """Efectos únicos de una intervención del dueño, venga del teléfono o del panel."""
 
+from src.infrastructure.repositories import clientes_whatsapp_repo
 from src.infrastructure.repositories import conversation_audit_repository as audit
 from src.application import anti_bot, seguimiento_service
 from src.application.buffer_service import BufferService
@@ -8,7 +9,6 @@ from src.domain.entities import Channel, MessageType
 from src.infrastructure.repositories.conversation_log_repository import ConversationLogRepository
 from src.infrastructure.repositories.postgres_user_repo import PostgresUserRepo
 
-DIAS_PAUSA_IA = 12
 MOTIVO_PAUSA_IA = "Intervención de un asesor humano"
 
 
@@ -27,7 +27,8 @@ def registrar(
     # queda en silencio desde el instante en que el dueño tomó la conversación.
     with audit.scope(actor=audit.context().get("human_actor", {"kind": "business_account"})):
         PostgresUserRepo().block_user(
-            user_id, reason=MOTIVO_PAUSA_IA, days=DIAS_PAUSA_IA, channel=canal,
+            user_id, reason=MOTIVO_PAUSA_IA,
+            hours=clientes_whatsapp_repo.horas_pausa_ia_del_proyecto(), channel=canal,
         )
         audit.record(user_id, canal, "human_intervention")
 

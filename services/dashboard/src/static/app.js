@@ -166,6 +166,23 @@
         if (!r.ok) return;
         var html = await r.text();
         var cursor = Number(r.headers.get("X-Chat-Cursor") || "0");
+        var pausa = r.headers.get("X-Chat-Pausa");
+        var hilo = chat.closest("[data-estructura-chat]");
+        var estados = hilo && hilo.querySelector(".estados-chat");
+        if (pausa !== null && estados) {
+          var indicador = estados.querySelector("[data-pausa-ia]");
+          if (pausa) {
+            if (!indicador) {
+              indicador = document.createElement("span");
+              indicador.className = "pastilla alerta";
+              indicador.setAttribute("data-pausa-ia", "");
+              estados.prepend(indicador);
+            }
+            indicador.textContent = decodeURIComponent(pausa);
+          } else if (indicador) {
+            indicador.remove();
+          }
+        }
         var desplazador = chat.closest("[data-mensajes-scroll]") || chat;
         var abajo = desplazador.scrollHeight - desplazador.scrollTop - desplazador.clientHeight < 80;
         var presentes = new Map(Array.from(chat.querySelectorAll("[data-id]"),
@@ -1430,10 +1447,6 @@
         var activo = contenedor.querySelector("[data-conv-responder] textarea");
         if (contenedor.dataset.convActiva === clave && activo && activo.value === texto) activo.value = "";
         var hilo = form.closest("[data-estructura-chat]");
-        var cabecera = hilo && hilo.querySelector(".cabecera-chat");
-        if (cabecera && !cabecera.querySelector("[data-pausa-ia]")) {
-          cabecera.insertAdjacentHTML("afterbegin", '<span class="pastilla alerta" data-pausa-ia>IA pausada durante 12 días</span>');
-        }
         var chat = hilo && hilo.querySelector("[data-cola]");
         if (chat) {
           chat.dataset.forzarAbajo = "1";

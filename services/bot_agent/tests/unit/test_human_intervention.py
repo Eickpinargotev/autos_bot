@@ -21,12 +21,14 @@ def test_registra_como_dueno_pausa_ia_y_cancela_recordatorios():
         human_intervention, "clear_user_runtime_context"
     ) as limpiar, patch.object(
         human_intervention.BufferService, "get_and_clear_buffer"
-    ) as vaciar:
+    ) as vaciar, patch.object(
+        human_intervention.clientes_whatsapp_repo, "horas_pausa_ia_del_proyecto", return_value=2
+    ):
         human_intervention.registrar(Channel.WHATSAPP, "506", "Le atiendo yo")
 
     assert log.call_args.kwargs["message"]["author"] == "dueño"
     repo.block_user.assert_called_once_with(
-        "506", reason=human_intervention.MOTIVO_PAUSA_IA, days=12,
+        "506", reason=human_intervention.MOTIVO_PAUSA_IA, hours=2,
         channel=Channel.WHATSAPP,
     )
     limpiar.assert_called_once_with(

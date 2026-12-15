@@ -255,7 +255,7 @@ def _procesar_evento(
 
     # 3. Mensaje SALIENTE. Puede ser el eco de lo que mandó el propio bot o el
     #    dueño escribiendo desde su teléfono; solo el segundo caso es una
-    #    intervención humana (y bloquea el chat 12 días).
+    #    intervención humana (y pausa la IA).
     if mensaje.from_me:
         if outbound_registry.es_envio_del_bot(
             mensaje.user_id, mensaje_id=mensaje.message_id, texto=mensaje.text

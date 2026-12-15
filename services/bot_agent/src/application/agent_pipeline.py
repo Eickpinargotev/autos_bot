@@ -680,7 +680,8 @@ class AgentPipeline:
         confirmar: bool = False,
     ):
         channel = Channel(channel_value)
-        pausa = {"pause_reason": reason, "pause_hours": 12 * 24} if confirmar else {}
+        horas = clientes_whatsapp_repo.horas_pausa_ia_del_proyecto(por_reporte=True)
+        pausa = {"pause_reason": reason, "pause_hours": horas} if confirmar else {}
         with audit.scope(reason_code="agent_handoff"):
             resultado = ReportRepository.create_report(
                 nombre=(user_name if user_name and user_name != "Desconocido" else stored.user_name),
@@ -693,7 +694,7 @@ class AgentPipeline:
             if confirmar and not resultado[0]:
                 return resultado
             if not confirmar:
-                PostgresUserRepo().block_user(user_id, reason=reason, days=12, channel=channel)
+                PostgresUserRepo().block_user(user_id, reason=reason, hours=horas, channel=channel)
 
         from src.application import seguimiento_service
 

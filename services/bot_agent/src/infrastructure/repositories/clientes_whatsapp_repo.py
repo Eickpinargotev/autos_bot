@@ -79,6 +79,25 @@ def buffer_segundos_del_proyecto() -> int:
     return settings.MESSAGE_BUFFER_SECONDS
 
 
+HORAS_PAUSA_IA_PREDETERMINADAS = 288
+
+
+def horas_pausa_ia_del_proyecto(*, por_reporte: bool = False) -> int:
+    proyecto_id = proyecto_actual()
+    if proyecto_id:
+        try:
+            fila = consultar_uno(
+                "SELECT pausa_intervencion_horas, pausa_reporte_horas FROM clientes_whatsapp WHERE id = %s",
+                (proyecto_id,),
+            )
+            campo = "pausa_reporte_horas" if por_reporte else "pausa_intervencion_horas"
+            if fila and fila.get(campo) is not None:
+                return fila[campo]
+        except PostgresError:
+            log.warning("No se pudo consultar la pausa de IA del proyecto %s", proyecto_id, exc_info=True)
+    return HORAS_PAUSA_IA_PREDETERMINADAS
+
+
 def por_token(token: str) -> dict[str, Any] | None:
     """El negocio activo dueño de ese token, o None si no existe o está inactivo."""
     if not token:

@@ -403,7 +403,8 @@ class ConversationOrchestrator:
         )
         with audit.scope(reason_code="media_review"):
             PostgresUserRepo().block_user(
-                message.user_id, reason=reason, days=12, channel=message.channel,
+                message.user_id, reason=reason, channel=message.channel,
+                hours=clientes_whatsapp_repo.horas_pausa_ia_del_proyecto(por_reporte=True),
             )
         seguimiento_service.registrar_derivacion(message.user_id, message.channel)
         clear_user_runtime_context(
@@ -431,7 +432,7 @@ class ConversationOrchestrator:
     def _handle_intervencion_humana(self, message: InboundMessage) -> list[OrchestratorAction]:
         """El dueño escribió con su propio número: a partir de aquí atiende él.
 
-        El bot se calla y el chat queda bloqueado 12 días. Durante ese plazo
+        El bot se calla durante el plazo configurado para el proyecto. Durante ese plazo
         siguen funcionando los comandos (`/d`, `/block`) y los mensajes
         programados, pero el agente no vuelve a intervenir: dos voces
         respondiendo lo mismo confunden al cliente y desautorizan a la persona.
